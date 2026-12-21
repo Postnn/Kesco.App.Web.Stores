@@ -1,0 +1,22 @@
+@inherits LayoutComponentBase
+@using Clayzor.Lib.Web.Controls.Themes
+@using Clayzor.Lib.Web.Controls.Components.Form
+
+<ClayThemeHost />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudMainContent Class="pa-2 entity-form-main inventory-layout-content">
+        <ClayErrorBar />
+        <ClayDbReconnectOverlay />
+        <CascadingValue Name="EntityFormActions" Value="@EntityFormActions">
+            @Body
+        </CascadingValue>
+    </MudMainContent>
+</MudLayout>
+
+@code {
+    private static RenderFragment EntityFormActions => @<ClayFormActions />;
+}

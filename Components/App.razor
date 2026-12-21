@@ -1,0 +1,25 @@
+@using Clayzor.Lib.Web.Controls.Assets
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
+@inject Microsoft.AspNetCore.Http.IHttpContextAccessor HttpContextAccessor
+@inject Clayzor.Lib.Web.Settings.ClayDraftSettings DraftSettings
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="@($"{HttpContextAccessor.HttpContext?.Request.PathBase.Value?.TrimEnd('/')}/")" />
+    <ClayAssetHead Assets="@PageAssets" />
+    <HeadOutlet @rendermode="InteractiveServer" />
+</head>
+<body>
+    <Routes @rendermode="InteractiveServer" />
+    <ClayAssetScripts Assets="@PageAssets" Drafts="@DraftSettings.Enabled" />
+</body>
+</html>
+
+@code {
+    private ClayAssetPath PageAssets => _pageAssets ??= ClayAssetPath.Resolve(Configuration);
+    private ClayAssetPath? _pageAssets;
+
+}

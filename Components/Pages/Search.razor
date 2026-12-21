@@ -1,0 +1,161 @@
+@page "/"
+@page "/Search"
+@page "/Search.aspx"
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Entities.Stores
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Kesco.App.Web.Stores.Services
+@using Microsoft.Data.SqlClient
+@inject NavigationManager Navigation
+@inject StoreUserContext Session
+@inject DbManager Persons
+@implements IDisposable
+
+<ClaySearchPage Title="Справочник складов">
+    <ChildContent>
+        <MudPaper Class="clay-search-panel pa-4 flex-grow-1">
+            @if (_issue != null)
+            {
+                <ClayAlert Severity="Severity.Warning" Message="@_issue" />
+            }
+            @if (_ready)
+            {
+                <div class="clay-search-controls">
+                    <div class="clay-search-entry">
+                        <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchAsync" Disabled="_loading" />
+                        <div class="clay-search-input" @onkeydown="KeyAsync">
+                            <ClayText Value="@_text" ValueChanged="ChangeText" Options="_options" />
+                        </div>
+                    </div>
+                </div>
+                @if (_entry.Excluded.Length > 0)
+                {
+                    <MudText>Исключены склады с кодами @string.Join(", ", _entry.Excluded)</MudText>
+                }
+                @if (_entry.Kind is int group)
+                {
+                    <MudText>Типы складов: @(Math.Abs(group) == 2 ? "коды больше 20" : "коды с 1 по 9")@(group < 0 ? ", включая виртуальные" : "")</MudText>
+                }
+                else if (_entry.Types.Length > 0)
+                {
+                    <MudText>Коды типов складов: @string.Join(", ", _entry.Types)</MudText>
+                }
+                @if (_loaded)
+                {
+                    <ClayGrid TEntity="StoreDirectoryRow" Options="_grid" Items="_rows" PageNumber="_page"
+                              TotalCount="_total" OnQueryChanged="PageAsync" Loading="_loading">
+                        <ColumnDefs>
+                            <ClayColumnDef ColumnId="1" SqlName="Id" DisplayName="Код" />
+                            <ClayColumnDef ColumnId="2" SqlName="Name" DisplayName="Склад" />
+                            <ClayColumnDef ColumnId="3" SqlName="Iban" DisplayName="IBAN" />
+                            <ClayColumnDef ColumnId="4" SqlName="Branch" DisplayName="Филиал" />
+                            <ClayColumnDef ColumnId="5" SqlName="ValidFrom" DisplayName="С" />
+                            <ClayColumnDef ColumnId="6" SqlName="ValidThrough" DisplayName="По" />
+                            <ClayColumnDef ColumnId="7" SqlName="Note" DisplayName="Примечание" />
+                        </ColumnDefs>
+                        <Columns>
+                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="1" TextSelector="@(x => x.Id.ToString())" />
+                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="2" TextSelector="@(x => x.Name ?? string.Empty)" />
+                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="3" TextSelector="@(x => x.Iban ?? string.Empty)" />
+                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="4" TextSelector="@(x => x.Branch ?? string.Empty)" />
+                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="5" TextSelector="@(x => Date(x.ValidFrom))" />
+                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="6" TextSelector="@(x => Date(x.ValidThrough))" />
+                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="7" TextSelector="@(x => x.Note ?? string.Empty)" />
+                        </Columns>
+                    </ClayGrid>
+                }
+                else if (!_loading && _issue == null)
+                {
+                    <MudText>Введите фрагмент названия, IBAN, филиала, примечания или код склада и нажмите Enter. Для всех доступных складов оставьте поле пустым.</MudText>
+                }
+            }
+            @if (_loading)
+            {
+                <MudProgressLinear Indeterminate="true" aria-label="Загрузка складов" />
+            }
+        </MudPaper>
+    </ChildContent>
+</ClaySearchPage>
+
+@code {
+    private readonly ClayTextOptions _options = new() { Label = "Поиск", Placeholder = "Склад, IBAN, филиал, примечание или код", MaxLength = 255 };
+    private readonly ClayGridOptions _grid = new() { Id = "stores-search", Class = "clay-search-embedded",
+        PageSize = 50, ShowToolbar = false, ShowAddButton = false, AllowSorting = false, EnableValueFilter = false,
+        FillAvailableHeight = true, EmptyText = "Склады не найдены" };
+    private readonly CancellationTokenSource _life = new();
+    private StoreDirectoryRow[] _rows = [];
+    private string? _text, _issue;
+    private StoreSearchEntry _entry = new("", 0, [], null, []);
+    private int _page = 1, _total, _revision;
+    private bool _ready, _loading = true, _loaded;
+    private static string Date(DateTime? date) => date?.ToString("dd.MM.yyyy") ?? "";
+
+    /// <inheritdoc />
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!RendererInfo.IsInteractive) return;
+        var revision = ++_revision;
+        _loading = true;
+        _loaded = _ready = false;
+        _issue = null;
+        try
+        {
+            var entry = StoreSearchEntry.Parse(new Uri(Navigation.Uri));
+            _text = entry.Search;
+            _entry = entry;
+            await Session.RequireAsync();
+            if (revision == _revision) _ready = true;
+        }
+        catch (Exception ex) when (ex is FormatException or UnauthorizedAccessException)
+        {
+            if (revision == _revision) _issue = ex.Message;
+        }
+        catch (SqlException) { /* DbManager заполняет ClayErrorBar. */ }
+        finally { if (revision == _revision) _loading = false; }
+    }
+
+    private void ChangeText(string? value)
+    {
+        if (_text == value) return;
+        _text = value;
+        _revision++;
+        _loaded = _loading = false;
+        _issue = null;
+    }
+
+    private Task KeyAsync(KeyboardEventArgs args) => args is { Key:"Enter", Repeat:false, AltKey:false, CtrlKey:false, ShiftKey:false, MetaKey:false }
+        ? SearchAsync() : Task.CompletedTask;
+    private Task SearchAsync() => ReadAsync(1, _grid.PageSize);
+    private Task PageAsync(ClayDataQuery query) => ReadAsync(query.PageNumber, query.PageSize);
+
+    private async Task ReadAsync(int page, int size)
+    {
+        if (!_ready || _loading || Session.CurrentUser == null) return;
+        var revision = ++_revision;
+        _loading = true;
+        _issue = null;
+        var token = _life.Token;
+        try
+        {
+            var rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token);
+            if (revision != _revision) return;
+            _rows = rows;
+            _total = rows.FirstOrDefault()?.Total ?? 0;
+            _grid.PageSize = size;
+            _page = page;
+            _loaded = true;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (SqlException) { if (revision == _revision) _loaded = false; }
+        catch (FormatException error) { if (revision == _revision) _issue = error.Message; }
+        finally { if (revision == _revision) _loading = false; }
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        _revision++;
+        _life.Cancel();
+        _life.Dispose();
+    }
+}
