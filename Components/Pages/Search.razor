@@ -42,11 +42,6 @@
                 }
                 @if (_loaded)
                 {
-                    @* В статическом режиме счётчик ClayGrid виден с десяти записей. *@
-                    @if (_total < 10)
-                    {
-                        <MudText>Всего: @_total</MudText>
-                    }
                     <ClayGrid TEntity="StoreDirectoryRow" Options="_grid" Items="_rows" PageNumber="_page"
                               TotalCount="_total" OnQueryChanged="PageAsync" Loading="_loading">
                         <ColumnDefs>
@@ -99,7 +94,7 @@
 
     private readonly ClayTextOptions _options = new() { Label = "Поиск", Placeholder = "Склад, IBAN, филиал, примечание или код", MaxLength = 255 };
     private readonly ClayGridOptions _grid = new() { Id = "stores-search", Class = "clay-search-embedded",
-        PageSize = 50, ShowToolbar = false, ShowAddButton = false, AllowSorting = false, EnableValueFilter = false,
+        PageSize = 50, ShowTotalWhenPagerHidden = true, ShowToolbar = false, ShowAddButton = false, AllowSorting = false, EnableValueFilter = false,
         FillAvailableHeight = true, EmptyText = "Склады не найдены" };
     private CancellationTokenSource? _read;
     private StoreDirectoryRow[] _rows = [];
