@@ -47,7 +47,7 @@
                     {
                         <MudText>Всего: @_total</MudText>
                     }
-                    <ClayGrid @key="_grid.PageSize" TEntity="StoreDirectoryRow" Options="_grid" Items="_rows" PageNumber="_page"
+                    <ClayGrid TEntity="StoreDirectoryRow" Options="_grid" Items="_rows" PageNumber="_page"
                               TotalCount="_total" OnQueryChanged="PageAsync" Loading="_loading">
                         <ColumnDefs>
                             <ClayColumnDef ColumnId="1" SqlName="Id" DisplayName="Код" />
