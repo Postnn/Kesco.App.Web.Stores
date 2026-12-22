@@ -23,14 +23,14 @@
                 <div class="clay-search-controls">
                     <div class="clay-search-entry">
                         <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchAsync" Disabled="_loading" />
-                        <div class="clay-search-input" @onkeydown="KeyAsync">
+                        <div class="clay-search-input" title="@_options.Placeholder" @onkeydown="KeyAsync">
                             <ClayText Value="@_text" ValueChanged="ChangeText" Options="_options" />
                         </div>
                     </div>
                 </div>
                 @if (_entry.Excluded.Length > 0)
                 {
-                    <MudText>Исключены склады с кодами @string.Join(", ", _entry.Excluded)</MudText>
+                    @LimitList("Исключены склады с кодами", _entry.Excluded)
                 }
                 @if (_entry.Kind is int group)
                 {
@@ -38,7 +38,7 @@
                 }
                 else if (_entry.Types.Length > 0)
                 {
-                    <MudText>Коды типов складов: @string.Join(", ", _entry.Types)</MudText>
+                    @LimitList("Коды типов складов", _entry.Types)
                 }
                 @if (_loaded)
                 {
@@ -78,11 +78,25 @@
 </ClaySearchPage>
 
 @code {
+    private static RenderFragment LimitList(string label, int[] codes) => @<div>
+        @if (codes.Length <= 5)
+        {
+            <MudText>@label: @string.Join(", ", codes)</MudText>
+        }
+        else
+        {
+            <details @key="codes">
+                <summary>@label (@codes.Length)</summary>
+                <div style="max-block-size: min(8rem, 15dvh); overflow: auto" tabindex="0">@string.Join(", ", codes)</div>
+            </details>
+        }
+    </div>;
+
     private readonly ClayTextOptions _options = new() { Label = "Поиск", Placeholder = "Склад, IBAN, филиал, примечание или код", MaxLength = 255 };
     private readonly ClayGridOptions _grid = new() { Id = "stores-search", Class = "clay-search-embedded",
-        PageSize = 50, ShowToolbar = false, ShowAddButton = false, AllowSorting = false, EnableValueFilter = false,
+        PageSize = 50, ShowTotalWhenPagerHidden = true, ShowToolbar = false, ShowAddButton = false, AllowSorting = false, EnableValueFilter = false,
         FillAvailableHeight = true, EmptyText = "Склады не найдены" };
-    private readonly CancellationTokenSource _life = new();
+    private CancellationTokenSource? _read;
     private StoreDirectoryRow[] _rows = [];
     private string? _text, _issue;
     private StoreSearchEntry _entry = new("", 0, [], null, []);
@@ -95,6 +109,7 @@
     {
         if (!RendererInfo.IsInteractive) return;
         var revision = ++_revision;
+        _read?.Cancel();
         _loading = true;
         _loaded = _ready = false;
         _issue = null;
@@ -119,26 +134,38 @@
         if (_text == value) return;
         _text = value;
         _revision++;
+        _read?.Cancel();
         _loaded = _loading = false;
         _issue = null;
     }
 
     private Task KeyAsync(KeyboardEventArgs args) => args is { Key:"Enter", Repeat:false, AltKey:false, CtrlKey:false, ShiftKey:false, MetaKey:false }
         ? SearchAsync() : Task.CompletedTask;
-    private Task SearchAsync() => ReadAsync(1, _grid.PageSize);
+    private Task SearchAsync() => _loading ? Task.CompletedTask : ReadAsync(1, _grid.PageSize);
     private Task PageAsync(ClayDataQuery query) => ReadAsync(query.PageNumber, query.PageSize);
 
     private async Task ReadAsync(int page, int size)
     {
-        if (!_ready || _loading || Session.CurrentUser == null) return;
+        if (!_ready || Session.CurrentUser == null) return;
         var revision = ++_revision;
         _loading = true;
         _issue = null;
-        var token = _life.Token;
+        _read?.Cancel();
+        using var request = new CancellationTokenSource();
+        _read = request;
+        var token = request.Token;
         try
         {
+            // Смена размера в гриде может опередить завершение предыдущего чтения.
             var rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token);
             if (revision != _revision) return;
+            if (page > 1 && rows.Length == 0)
+            {
+                // COUNT(*) OVER возвращается только вместе со строкой существующей страницы.
+                page = 1;
+                rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token);
+                if (revision != _revision) return;
+            }
             _rows = rows;
             _total = rows.FirstOrDefault()?.Total ?? 0;
             _grid.PageSize = size;
@@ -148,14 +175,17 @@
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (SqlException) { if (revision == _revision) _loaded = false; }
         catch (FormatException error) { if (revision == _revision) _issue = error.Message; }
-        finally { if (revision == _revision) _loading = false; }
+        finally
+        {
+            if (ReferenceEquals(_read, request)) _read = null;
+            if (revision == _revision) _loading = false;
+        }
     }
 
     /// <inheritdoc />
     public void Dispose()
     {
         _revision++;
-        _life.Cancel();
-        _life.Dispose();
+        _read?.Cancel();
     }
 }
