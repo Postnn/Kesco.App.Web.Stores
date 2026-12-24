@@ -34,6 +34,8 @@ DbManager NamedDatabase(IServiceProvider scope, string name) =>
         impersonationIdentityResolver: () => ClaySqlWindowsIdentity.ResolveAsync(scope));
 builder.Services.AddKeyedScoped<DbManager>("DS_user", (scope, _) => NamedDatabase(scope, "DS_user"));
 builder.Services.AddKeyedScoped<DbManager>("DS_person", (scope, _) => scope.GetRequiredService<DbManager>());
+if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("DS_doc")))
+    builder.Services.AddKeyedScoped<DbManager>("DS_doc", (scope, _) => NamedDatabase(scope, "DS_doc"));
 builder.Services.AddScoped<Kesco.App.Web.Stores.Services.StoreUserContext>();
 builder.Services.AddClayEntityPresence();
 builder.Services.AddScoped<ClayDbReconnectService>();

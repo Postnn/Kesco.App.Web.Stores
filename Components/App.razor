@@ -10,6 +10,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="@($"{HttpContextAccessor.HttpContext?.Request.PathBase.Value?.TrimEnd('/')}/")" />
     <ClayAssetHead Assets="@PageAssets" />
+    <link rel="stylesheet" href="stores-search.css" />
     <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 <body>
