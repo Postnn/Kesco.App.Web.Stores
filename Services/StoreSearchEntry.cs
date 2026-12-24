@@ -45,6 +45,15 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
         var modern = parameters.ResolveRequest("StoreSrchText");
         if (old.Fixed && modern.Fixed && old.Text != modern.Text)
             throw new FormatException("Смешаны несовместимые параметры Search и StoreSrchText.");
+
+        var mode = parameters.Read("StoreSrchTextMode");
+        if (string.IsNullOrEmpty(mode)) return;
+        var number = StoreParameters.Code("StoreSrchTextMode", mode, 0);
+        // Проверка пустоты не использует поисковую строку. Нельзя потерять обязательный Search.
+        if (old.Fixed && number is 23 or 24)
+            throw new FormatException("Смешаны несовместимые параметры Search и StoreSrchTextMode.");
+        if (parameters.Read("StoreHowSearch") is string how && number != StoreConditions.LegacyTextMode(how))
+            throw new FormatException("Смешаны несовместимые параметры StoreHowSearch и StoreSrchTextMode.");
     }
 
     /// <summary>Вход обычного каталога с настройками выбранного CLID.</summary>

@@ -41,7 +41,8 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
     private (string Value,int Mode,bool Active) Read(string suffix, int fallback)
     {
         var key = "StoreSrch"+suffix;
-        var mode = Get(key+"Mode");
+        var modeKey = key+"Mode";
+        var mode = Get(modeKey);
         var value = Get(key);
         if (Legacy.TryGetValue(suffix,out var old) && p.ResolveRequest(old).Origin != StoreOrigin.Default)
         {
@@ -60,12 +61,17 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
         // Прямое ограничение не наследует исключение или проверку наличия из профиля.
         if (value.Fixed && mode.Origin is StoreOrigin.Saved or StoreOrigin.Suggested)
             mode = new(null,StoreOrigin.Default);
+        if (suffix == "Text" && p.Read("StoreHowSearch") != null && mode.Origin == StoreOrigin.Suggested)
+            mode = new(null,StoreOrigin.Default);
         var active = value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested ||
             mode.Origin is StoreOrigin.Direct or StoreOrigin.Suggested || _checked.Contains(Fields[suffix],StringComparer.OrdinalIgnoreCase);
+        var n = !active || string.IsNullOrEmpty(mode.Text) ? fallback : StoreParameters.Code(modeKey,mode.Text,0);
+        // Даже числовая подсказка не должна добавлять сравнение по ID к прямому режиму пустоты.
+        if (key == "Search" && value.Origin == StoreOrigin.Suggested && mode.Fixed && n is 23 or 24)
+            value = new(null,StoreOrigin.Default);
         if (value.Origin != StoreOrigin.Default || mode.Origin != StoreOrigin.Default || active)
             Conditions.Add(new(key,value,suffix=="Text",active));
-        if (mode.Origin != StoreOrigin.Default) Conditions.Add(new(key+"Mode",mode,false,active));
-        var n = !active || string.IsNullOrEmpty(mode.Text) ? fallback : StoreParameters.Code(key+"Mode",mode.Text,0);
+        if (mode.Origin != StoreOrigin.Default) Conditions.Add(new(modeKey,mode,false,active));
         return (value.Text ?? "",n,active);
     }
 
@@ -81,15 +87,14 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
         return new(mode,ids);
     }
 
+    internal static int LegacyTextMode(string how) => how == "0" ? 17 : 15;
+
     private StoreText? Text(string key)
     {
         var (value,mode,active) = Read(key,11);
         if (!active) return null;
-        if (key == "Text" && p.ResolveRequest("StoreHowSearch").Text is {} how)
-        {
-            if (Get("StoreSrchTextMode").Origin != StoreOrigin.Default) throw Conflict();
-            mode = how == "0" ? 17 : 15;
-        }
+        if (key == "Text" && !Get("StoreSrchTextMode").Fixed && p.ResolveRequest("StoreHowSearch").Text is {} how)
+            mode = LegacyTextMode(how);
         if (mode == 10010 && key == "Name") mode = 10021;
         if (mode is <11 or >24 && !(mode == 10021 && key == "Name") || value.Length > 255)
             throw new FormatException("Недопустимый режим или длина текста.");
@@ -154,6 +159,8 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
                 Conditions.Add(new(key,v with { Text=sort },false,sort.Length != 0));
                 continue;
             }
+            if (key == "StoreHowSearch" && v.Origin == StoreOrigin.Suggested && Get("StoreSrchTextMode").Fixed)
+                continue;
             if (v.Text != null) Conditions.Add(new(key,v,false,key != "StoreType" || !entry.Kind.HasValue));
         }
         return entry with { Filter=filter, Search=filter.Text?.Value ?? "", PageSize=limit, Conditions=Conditions.ToArray() };
