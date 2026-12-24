@@ -1,0 +1,216 @@
+@page "/Store"
+@page "/Store.aspx"
+@using Clayzor.Lib.Entities.Stores
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Kesco.App.Web.Stores.Services
+@inject StoreUserContext Session
+@inject DbManager Persons
+@inject NavigationManager Nav
+@inject IServiceProvider Services
+@implements IAsyncDisposable
+
+<PageTitle>@Title</PageTitle>
+<NavigationLock ConfirmExternalNavigation="Dirty" />
+@if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
+<ClayEntityForm Loading="_loading" LoadingText="Загрузка склада…" Changed="@(_card is {Id:>0} c?new ClayChangeInfo(c.Editor,null,c.Stamp):null)">
+    <Toolbar>
+        <MudText Typo="Typo.h6">@Title @(Dirty?"*":"")</MudText>
+        @if(_card!=null)
+        {
+            <MudButton Class="store-ok" Disabled="@(_saving || _unknown || _done || !Writable && (_card.Id==0 || Dirty))" OnClick="@(()=>SaveAsync(true))">ОК</MudButton>
+            <MudButton Class="store-apply-card" Disabled="@(_saving || !Writable || !Dirty && _card.Id!=0)" OnClick="@(()=>SaveAsync(false))">Применить</MudButton>
+            <MudButton Disabled="@(_saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="@(()=>SaveAsync(false,true))">Экспорт в 1С</MudButton>
+            <MudButton Disabled="_saving" OnClick="@(()=>_cancel=true)">Отмена</MudButton>
+        }
+    </Toolbar>
+    <ChildContent>
+        @if(_card is {} row)
+        {
+            @if(!Writable && !_unknown && !_done){<MudText>Запись отключена до подтверждения прав и контракта процедуры.</MudText>}
+            @if(_cancel)
+            {
+                <MudButton OnClick="CloseAsync">Закрыть без сохранения</MudButton>
+                <MudButton OnClick="ResetAsync" Disabled="_unknown">Сбросить</MudButton>
+                <MudButton OnClick="@(()=>_cancel=false)">Продолжить</MudButton>
+            }
+            <MudForm @ref="_fields">
+            <MudGrid @key="_version" Spacing="2">
+                <MudItem xs="12" md="6"><StoreField Label="Тип склада" Scope="@(new(StoreCatalog.Type,[],[],GroupId:_group))" Value="row.Type" Changed="SetType" /></MudItem>
+                <MudItem xs="12" md="6"><MudTextField T="string" Label="@(StoreRules.Bank(row.Type)?"Номер счёта":"Склад")" Disabled="row.Unknown" Value="row.Name" Immediate="true" AutoFocus="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Name=x}))" /></MudItem>
+                <MudItem xs="12" md="6"><StoreField Label="@(StoreRules.Bank(row.Type)?"Банк":"Хранитель")" Scope="@(new(StoreRules.Bank(row.Type)?StoreCatalog.Bank:StoreCatalog.Keeper,[],[]))" Value="row.Keeper" Changed="@(x=>ChangeContext(row with{Keeper=x?.Id}))" /></MudItem>
+                <MudItem xs="12" md="6"><StoreField Label="Распорядитель" Scope="@(new(StoreCatalog.Keeper,[],[]))" Value="row.Manager" Changed="@(x=>ChangeContext(row with{Manager=x?.Id,Department=null}))" /></MudItem>
+                <MudItem xs="12" md="6"><StoreField Label="@(StoreRules.Bank(row.Type) || row.Type is 11 or 12?"Валюта":"Ресурс")" Scope="@(_root is >0?new(StoreCatalog.Resource,[_root.Value],[]):null)" Value="row.Resource" Changed="@(x=>ChangeContext(row with{Resource=x?.Id}))" /></MudItem>
+                @if(StoreRules.Contract(row))
+                {
+                    <MudItem xs="12" md="6"><StoreField Label="Договор" Scope="@AgreementScope(row)" Value="row.Agreement" Changed="AgreementChanged" /></MudItem>
+                }
+                @if(StoreRules.Warehouse(row.Type))
+                {
+                <MudItem xs="12" md="6"><StoreField Label="Место хранения" Scope="@(new(StoreCatalog.Storage,[],[]))" Value="row.Storage" Changed="@(x=>Change(row with{Storage=x?.Id}))" /></MudItem>
+                <MudItem xs="12" md="6"><StoreField Label="Подразделение" Scope="@(row.Manager is >0?new(StoreCatalog.Department,[row.Manager.Value],[]):null)" Value="row.Department" Changed="@(x=>Change(row with{Department=x?.Id}))" /></MudItem>
+                }
+                @if(StoreRules.Bank(row.Type))
+                {
+                    <MudItem xs="12" md="6"><ClayCheckbox Label="Номер неизвестен" State="row.Unknown" StateChanged="@(x=>Change(row with{Unknown=x==true}))" /></MudItem>
+                    @if(row.Type==2)
+                    {
+                        <MudItem xs="12" md="6"><MudTextField T="string" Label="IBAN" Disabled="row.Unknown" Value="row.Iban" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Iban=x}))" /></MudItem>
+                    }
+                <MudItem xs="12" md="6"><MudTextField T="string" Label="Филиал" Value="row.Branch" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Branch=x}))" /></MudItem>
+                }
+                @if(row.Start>DateTime.Today || row.End<DateTime.Today)
+                {
+                    <MudItem xs="12"><MudText>@(row.Start>DateTime.Today?"Срок действия ещё не начался":"Срок действия истёк")</MudText></MudItem>
+                }
+                <MudItem xs="12" md="6"><ClayDatePicker Value="row.Start" ValueChanged="@(x=>Change(row with{Start=x}))" Options="@(new ClayDatePickerOptions{Label="Действует с"})" /></MudItem>
+                <MudItem xs="12" md="6"><ClayDatePicker Value="row.End" ValueChanged="@(x=>Change(row with{End=x}))" Options="@(new ClayDatePickerOptions{Label="По включительно"})" /></MudItem>
+                <MudItem xs="12"><MudTextField T="string" Label="Примечание" Value="row.Note" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Note=x}))" /></MudItem>
+                @foreach(var report in _reports)
+                {
+                    <MudItem xs="12" md="6">
+                        <ClayCheckbox State="@_selected.Contains(report.Id)" Label="@report.Name" StateChanged="@(x=>SelectReport(report.Id,x==true))" />
+                        @if(row.Id>0 && report.Included)
+                        {
+                            <MudLink Href="@($"StoreOrder?id={report.Id}&selected={row.Id}")" Target="_blank">План отчёта</MudLink>
+                        }
+                    </MudItem>
+                }
+            </MudGrid>
+            </MudForm>
+        }
+    </ChildContent>
+</ClayEntityForm>
+
+@code {
+    /// <summary>Маршрут карточки в текущем компоненте.</summary>
+    [SupplyParameterFromQuery(Name="id")] public string? Key {get;set;}
+    private MudForm? _fields;
+    private StoreCard? _card,_initial;
+    private int? _root,_group;
+    private string? _error,_address;
+    private bool _loading;
+    private long _version,_edit;
+    private string Title=>_card==null?"Склад":_card.Id==0?"Новый склад":"Склад № "+_card.Id;
+    private bool Dirty=>_card!=_initial || ReportsDirty;
+    private void Change(StoreCard value)
+    {
+        _edit++;
+        if(_card?.Manager!=value.Manager || _card?.Keeper!=value.Keeper)
+            value=value with{Agreement=null};
+        _card=value;
+    }
+    private static StoreScope AgreementScope(StoreCard row)
+    {
+        var parties=new[]{row.Manager,row.Keeper}.OfType<int>().Where(i=>i>0).Distinct().ToArray();
+        return new(StoreCatalog.Agreement,parties,[],CardType:parties.Length>0?row.Type:null,NoDependency:parties.Length==0);
+    }
+    private async Task AgreementChanged(StoreOption? item)
+    {
+        if(_card==null || !StoreRules.Contract(_card)) return;
+        Change(_card with{Agreement=item?.Id});
+        var edit=_edit;
+        var version=_version;
+        if(item==null || Services.GetKeyedService<DbManager>("DS_doc") is not {} docs) return;
+        try
+        {
+            var roles=await StoreAgreement.ReadAsync(docs,item.Id,default);
+            if(edit==_edit && version==_version && _card!=null)
+            {
+                var filled=roles.Fill(_card);
+                if(filled!=_card)
+                {
+                    _card=filled;
+                    await RefreshReports(filled);
+                }
+            }
+        }
+        catch(Microsoft.Data.SqlClient.SqlException)
+        {
+            if(edit==_edit && version==_version) _error="Не удалось проверить стороны договора.";
+        }
+    }
+    private Task SetType(StoreOption? item)
+    {
+        _root=item?.Root;
+        return ChangeContext(StoreRules.Transition(_card!,item?.Id,_root));
+    }
+
+    private Task ChangeContext(StoreCard value)
+    {
+        Change(value);
+        return RefreshReports(_card!);
+    }
+
+    private int _reportVersion;
+    private bool _refreshing;
+    private async Task RefreshReports(StoreCard row)
+    {
+        var request=++_reportVersion;
+        var version=_version;
+        _refreshing=true;
+        var previous=_reports.ToDictionary(x=>x.Id,x=>_selected.Contains(x.Id));
+        _reports=[];
+        _selected=[];
+        try
+        {
+            if(row.Resource is not >0) return;
+            var reports=await StoreWrite.ReportsAsync(Persons,row,default);
+            if(version!=_version || request!=_reportVersion) return;
+            _reports=reports;
+            _selected=reports.Where(x=>previous.GetValueOrDefault(x.Id,x.Included)).Select(x=>x.Id).ToHashSet();
+        }
+        catch(Microsoft.Data.SqlClient.SqlException)
+        {
+            if(version==_version && request==_reportVersion) _error="Нет данных об участии. Связи не будут изменены.";
+        }
+        finally {if(request==_reportVersion)_refreshing=false;}
+    }
+
+    /// <inheritdoc/>
+    protected override async Task OnParametersSetAsync()
+    {
+        if(!RendererInfo.IsInteractive || Nav.Uri==_address) return;
+        _address=Nav.Uri;
+        var version=++_version;
+        _loading=true;
+        _reportVersion++;
+        _refreshing=false;
+        _registerUser=null;
+        _card=_initial=null;
+        _error=null;
+        try
+        {
+            var uri=new Uri(_address);
+            var entry=StoreCardEntry.Parse(uri);
+            var delivery=Services.GetRequiredService<StoreDelivery>();
+            delivery.Bind(uri);
+            var actor=await Session.RequireAsync();
+            var card=entry.Id is {} id?await StoreCard.ReadAsync(Persons,actor,id,default):StoreCardInput.Create(uri);
+            var type=card.Type is >0?(await StoreLookup.ReadAsync(Persons,null,actor,new(StoreCatalog.Type,[],[]),"",card.Type,1,default)).SingleOrDefault():null;
+            if(version!=_version) return;
+            _root=type?.Root;
+            _group=entry.Kind==null?null:int.TryParse(entry.Kind,out var kind) && kind is 1 or 2 or -1 or -2?kind:throw new FormatException("Неизвестная группа складов.");
+            if(card.Id==0 && card.Type is 1 or 8 && card.Resource==null) card=card with{Resource=_root};
+            var reports=await StoreWrite.ReportsAsync(Persons,card,default);
+            if(version!=_version) return;
+            _return=delivery;
+            _unknown=_cancel=_done=false;
+            _reports=reports;
+            _selected=reports.Where(x=>x.Included).Select(x=>x.Id).ToHashSet();
+            _card=_initial=card;
+            var previous=_draft;
+            _draft=null;
+            if(previous!=null) await previous.DisposeAsync();
+            if(version==_version) _registerUser=actor.Id;
+        }
+        catch(Exception ex) when(ex is FormatException or UnauthorizedAccessException or Microsoft.Data.SqlClient.SqlException)
+        {
+            if(version==_version) _error=ex is FormatException?ex.Message:"Склад отсутствует или недоступен.";
+        }
+        finally { if(version==_version) _loading=false; }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync(){_version++;await _draftWrite;if(_draft!=null) await _draft.DisposeAsync();}
+}

@@ -1,0 +1,54 @@
+@using Clayzor.Lib.Entities.Stores
+@using Clayzor.Lib.Web.DBSelect.Stores
+@using Clayzor.Lib.Web.Controls.Components.Select
+@using Clayzor.Lib.DALC
+@using Kesco.App.Web.Stores.Services
+@inject StoreUserContext Session
+@inject DbManager Persons
+@inject IServiceProvider Services
+@implements IDisposable
+
+@if (_source!=null)
+{
+    var source=_source;
+    <ClaySelect TItem="StoreOption" TValue="int?" @key="source" Value="Value"
+        Options="_options"
+        DataSource="source" ValueSelector="@(x=>(int?)x.Id)" TextSelector="@(x=>x.DisplayName)"
+        ValueChanged="@(x=>x==null?Select(source,null):Task.CompletedTask)"
+        SelectedItemChanged="@(x=>x==null?Task.CompletedTask:Select(source,x))" />
+}
+else
+{
+    <MudText>@Label — подбор недоступен</MudText>
+}
+@code {
+    /// <summary>Наименование поля.</summary>
+    [Parameter] public string Label {get;set;}="";
+    /// <summary>Разрешённая область подбора.</summary>
+    [Parameter] public StoreScope? Scope {get;set;}
+    /// <summary>Код значения.</summary>
+    [Parameter] public int? Value {get;set;}
+    /// <summary>Выбор в актуальной области.</summary>
+    [Parameter] public EventCallback<StoreOption?> Changed {get;set;}
+    private readonly ClaySelectOptions _options=new(){Clearable=true,AdvanceFocusOnSelection=false};
+    private StoreSelectDataSource? _source;
+    private string? _key;
+    /// <inheritdoc/>
+    protected override void OnParametersSet()
+    {
+        _options.Label=Label;
+        var key=System.Text.Json.JsonSerializer.Serialize(Scope);
+        if(key==_key) return;
+        _key=key;
+        _source?.Dispose();
+        _source=null;
+        if(Scope==null || Session.CurrentUser==null) return;
+        var docs=Services.GetKeyedService<DbManager>("DS_doc");
+        if(Scope.Catalog==StoreCatalog.Agreement && docs==null) return;
+        _source=new(Scope,Persons,docs,Session.CurrentUser);
+    }
+    private Task Select(StoreSelectDataSource source,StoreOption? option)=>source!=_source || Value==option?.Id?
+        Task.CompletedTask:Changed.InvokeAsync(option);
+    /// <inheritdoc/>
+    public void Dispose(){_source?.Dispose();_source=null;}
+}
