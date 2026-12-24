@@ -129,10 +129,36 @@
     private bool _ready, _loading = true, _loaded;
     private static string Date(DateTime? date) => date?.ToString("dd.MM.yyyy") ?? "";
 
+    private string? _address;
+    private bool _disposed, _changingFilter;
+
     /// <inheritdoc />
-    protected override async Task OnParametersSetAsync()
+    protected override void OnInitialized() => Navigation.LocationChanged += LocationChanged;
+
+    private async void LocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
     {
-        if (!RendererInfo.IsInteractive) return;
+        if (_disposed) return;
+        try
+        {
+            await InvokeAsync(async () =>
+            {
+                if (_disposed || args.Location != Navigation.Uri) return;
+                var opening = OpenAsync();
+                StateHasChanged();
+                await opening;
+                if (!_disposed) StateHasChanged();
+            });
+        }
+        catch (Exception ex) { if (!_disposed) await DispatchExceptionAsync(ex); }
+    }
+
+    /// <inheritdoc />
+    protected override Task OnParametersSetAsync() => OpenAsync();
+
+    private async Task OpenAsync()
+    {
+        if (!RendererInfo.IsInteractive || _disposed || _address == Navigation.Uri) return;
+        _address = Navigation.Uri;
         var revision = ++_revision;
         _read?.Cancel();
         _loading = true;
@@ -140,7 +166,10 @@
         _issue = null;
         try
         {
-            var address = new Uri(Navigation.Uri);
+            var address = new Uri(_address);
+            var route = Navigation.ToBaseRelativePath(address.GetLeftPart(UriPartial.Path)).Trim('/');
+            if (route.Length != 0 && !route.Equals("Search",StringComparison.OrdinalIgnoreCase)
+                && !route.Equals("Search.aspx",StringComparison.OrdinalIgnoreCase)) return;
             var parameters = new StoreParameters(address);
             if (StoreReturnOptions.Parse(parameters).RequiresReceiver)
                 throw new FormatException("Режим выбора склада пока недоступен.");
@@ -152,6 +181,8 @@
             if (StoreSearchEntry.UsesPreferences(address))
                 await settings.OpenAsync(new(actor.Id, parameters.ClientId, false));
             if (revision != _revision) return;
+            await Session.RequireAsync();
+            if (revision != _revision || Session.CurrentUser != actor) return;
             _entry = StoreSearchEntry.Parse(address,settings.Values);
             _preferences = _entry.Conditions.Any(x => x.Value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested)
                 ? null : settings;
@@ -164,7 +195,11 @@
         }
         catch (Exception ex) when (ex is FormatException or UnauthorizedAccessException)
         {
-            if (revision == _revision) _issue = ex.Message;
+            if (revision == _revision)
+            {
+                _address = null;
+                _issue = ex.Message;
+            }
         }
         catch (SqlException) { /* DbManager заполняет ClayErrorBar. */ }
         finally { if (revision == _revision) _loading = false; }
@@ -226,21 +261,27 @@
         var token = request.Token;
         try
         {
+            // Смена применяемых условий может требовать ещё одной проверки владельца между ключами.
+            var pending = _saving;
+            if (_changingFilter) await pending;
+            if (revision != _revision || !_ready) return;
+            var actor = await Session.RequireAsync();
+            if (revision != _revision) return;
             // Смена размера в гриде может опередить завершение предыдущего чтения.
             var filter = _entry.Filter with { Text = EffectiveText };
-            var rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
+            var rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
             if (revision != _revision) return;
             if (page > 1 && rows.Length == 0)
             {
                 // COUNT(*) OVER возвращается только вместе со строкой существующей страницы.
                 page = 1;
-                rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
+                rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
                 if (revision != _revision) return;
                 // Один переход по новому COUNT. При повторном сокращении не показываем чужую страницу.
                 if (rows.FirstOrDefault()?.Total is int count && count > size)
                 {
                     page = 1 + (count - 1) / size;
-                    rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
+                    rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
                     if (revision != _revision) return;
                     if (rows.Length == 0)
                     {
@@ -250,6 +291,11 @@
                     }
                 }
             }
+            // При независимой правке чтение разрешено, показ — только после завершения записи.
+            await pending;
+            if (revision != _revision) return;
+            await Session.RequireAsync();
+            if (revision != _revision || Session.CurrentUser != actor) return;
             _rows = rows;
             _total = rows.FirstOrDefault()?.Total ?? 0;
             _grid.PageSize = size;
@@ -263,6 +309,7 @@
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (UnauthorizedAccessException) { if (revision == _revision) StopForIdentity(); }
         catch (SqlException) { if (revision == _revision) _loaded = false; }
         catch (FormatException error) { if (revision == _revision) _issue = error.Message; }
         finally
@@ -305,33 +352,40 @@
         if (_acceptedSize != size) settings.Edit("StoreSrchResults",size.ToString(System.Globalization.CultureInfo.InvariantCulture));
         try
         {
+            _changingFilter = _acceptedText?.Mode != condition?.Mode || _acceptedSize != size;
             await settings.PageCloseAsync();
             if (settings != _preferences) return;
             _acceptedText = condition;
             _acceptedSize = size;
         }
-        catch (UnauthorizedAccessException)
-        {
-            // Отказ относится ко всему владельцу, включая открытие другого CLID, ожидающее эту задачу.
-            Session.Invalidate();
-            _revision++;
-            _read?.Cancel();
-            _preferences = null;
-            _ready = _loaded = _loading = false;
-            _rows = [];
-            _total = 0;
-            _text = null;
-            _issue = "Не подтверждён сотрудник. Поиск остановлен. Повторно откройте форму.";
-        }
+        catch (UnauthorizedAccessException) { StopForIdentity(); }
         catch (SqlException)
         {
             if (settings == _preferences) _preferences = null;
             // DbManager уже зарегистрировал ошибку. Не повторять запись с неизвестным результатом.
         }
+        finally { _changingFilter = false; }
     }
+
+    private void StopForIdentity()
+    {
+        Session.Invalidate();
+        _revision++;
+        _read?.Cancel();
+        _address = null;
+        _preferences = null;
+        _ready = _loaded = _loading = false;
+        _rows = [];
+        _total = 0;
+        _text = null;
+        _issue = "Не подтверждён сотрудник. Поиск остановлен. Повторно откройте форму.";
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
+        _disposed = true;
+        Navigation.LocationChanged -= LocationChanged;
         _revision++;
         _read?.Cancel();
     }
