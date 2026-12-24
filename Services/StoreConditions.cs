@@ -131,9 +131,13 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
     internal StoreSearchEntry Apply(StoreSearchEntry entry)
     {
         _checked = (Get("StoreSrchChecked").Text ?? "").Split([' ',','],StringSplitOptions.RemoveEmptyEntries);
-        var query = Get("StoreSrchQuery");
-        if (query.Origin != StoreOrigin.Default) Conditions.Add(new("StoreSrchQuery",query,false,false));
-        if (_checked.Any(x => !Fields.Values.Contains(x,StringComparer.OrdinalIgnoreCase))) throw new FormatException("Дополнительное условие недоступно.");
+        var query = p.ResolveRequest("StoreSrchQuery");
+        if (query.Origin==StoreOrigin.Default) query=Get("StoreSrchQuery");
+        var applied=query.Origin is StoreOrigin.Direct or StoreOrigin.Suggested || _checked.Contains("Query",StringComparer.OrdinalIgnoreCase);
+        int[]? additional=applied?StoreParameters.Codes("StoreSrchQuery",query.Text):null;
+        if (additional is {Length:0}) throw new FormatException("Не выбрано дополнительное условие склада.");
+        if (query.Origin != StoreOrigin.Default) Conditions.Add(new("StoreSrchQuery",query,false,applied));
+        if (_checked.Any(x => !x.Equals("Query",StringComparison.OrdinalIgnoreCase) && !Fields.Values.Contains(x,StringComparer.OrdinalIgnoreCase))) throw new FormatException("Дополнительное условие недоступно.");
         if (Get("StoreSrchResults").Origin != StoreOrigin.Default && p.ResolveRequest("StoreSize").Origin != StoreOrigin.Default)
             throw Conflict();
         var sort = StorePreferenceSession.Sort(Get("StoreSrchSort").Text ?? "");
@@ -148,7 +152,7 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
         }
         var filter = new StoreFilter(Text("Text"),List("Stores"),Valid(),List("Type"),List("Storage"),
             name,Text("Iban"),List("Keeper"),List("Manager"),List("MngrDpt"),List("Rsrc"),
-            List("Agrmnt"),Text("Dprt"),Text("Descr"),Sort:sort);
+            List("Agrmnt"),Text("Dprt"),Text("Descr"),Query:additional,Sort:sort);
         if (filter.Type != null && (entry.Kind.HasValue || entry.Types.Length > 0)) throw Conflict();
         foreach (var key in new[]{"StoreActual","StoreNoName","StoreHowSearch","StoreKindType","StoreType","StoreSize",
             "StoreExcept","_StoreExcept","StoreSrchExceptions","_StoreSrchExceptions","StoreSrchResults","StoreSrchSort","StoreSrchFields","StoreSrchChecked"})

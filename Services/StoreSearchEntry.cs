@@ -20,7 +20,7 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
     {
         "StoreValidFrom","StoreValidTo","StoreStorage","StoreName","StoreIban","StoreAccountUnknown",
         "StoreManagerDepartm","StoreAgreement","StoreDepartment","StoreDescription","StoreSrchValidPeriod",
-        "StoreSrchValidFrom","StoreSrchValidTo","StoreSrchQuery","StoreRprtType","StoreRprtResults","id","personId","selected"
+        "StoreSrchValidFrom","StoreSrchValidTo","StoreRprtType","StoreRprtResults","id","personId","selected"
     };
 
     internal static int[] ParseTypes(string value)
@@ -61,7 +61,12 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
         Parse(address,saved,DateOnly.FromDateTime(DateTime.Today));
 
     /// <summary>Применяет календарный день на момент открытия, в том числе для старого StoreActual.</summary>
-    public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved, DateOnly today)
+    public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved, DateOnly today) =>
+        Parse(address,saved,today,null);
+
+    /// <summary>Вход формы с каталогом проверенных условий.</summary>
+    public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved, DateOnly today,
+        StoreQueryCatalog? catalog)
     {
         var query = QueryHelpers.ParseQuery(address.Query);
         var parameters = new StoreParameters(address);
@@ -95,6 +100,9 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
         var typeValue = parameters.ResolveRequest("StoreType").Text;
         var types = kind.HasValue ? [] : ParseTypes(typeValue ?? "");
         var preferences = UsesPreferences(address) ? saved : null;
-        return new StoreConditions(parameters,preferences,today).Apply(new(text,client,excluded,kind,types));
+        var entry=new StoreConditions(parameters,preferences,today).Apply(new(text,client,excluded,kind,types));
+        if (entry.Filter.Query!=null && catalog?.Configured!=true)
+            throw new FormatException("Каталог дополнительных условий склада не настроен. Поиск без условия не выполняется.");
+        return entry;
     }
 }

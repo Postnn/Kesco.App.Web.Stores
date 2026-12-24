@@ -8,6 +8,7 @@
 @using Microsoft.Data.SqlClient
 @inject NavigationManager Navigation
 @inject StoreUserContext Session
+@inject IEnumerable<StoreQueryRule> QueryRules
 @inject DbManager Persons
 @implements IDisposable
 
@@ -114,6 +115,7 @@
         FillAvailableHeight = true, EmptyText = "Склады не найдены" };
     private CancellationTokenSource? _read;
     private StorePreferenceSession? _preferences;
+    private StoreQueryCatalog? _catalog;
     private Task _saving = Task.CompletedTask;
     private StoreText? _acceptedText;
     private bool _localClear;
@@ -184,7 +186,8 @@
             if (revision != _revision) return;
             await Session.RequireAsync();
             if (revision != _revision || Session.CurrentUser != actor) return;
-            _entry = StoreSearchEntry.Parse(address,settings.Values);
+            _catalog = Session.Catalog(QueryRules);
+            _entry = StoreSearchEntry.Parse(address,settings.Values,DateOnly.FromDateTime(DateTime.Today),_catalog);
             _preferences = _entry.Conditions.Any(x => x.Value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested)
                 ? null : settings;
             _textEdited = false;
@@ -215,6 +218,7 @@
         if (key.EndsWith("Mode", StringComparison.Ordinal)) return "Режим — " + Label(key[..^4]);
         return key switch
         {
+            "StoreSrchQuery" => "Дополнительные условия",
             "StoreActual" or "StoreSrchValid" => "Срок действия",
             "StoreSrchText" or "StoreHowSearch" => "Общий поиск",
             "StoreSrchManager" or "StoreManager" => "Распорядитель",
@@ -274,19 +278,19 @@
             if (revision != _revision) return;
             // Смена размера в гриде может опередить завершение предыдущего чтения.
             var filter = _entry.Filter with { Text = EffectiveText };
-            var rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
+            var rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter, _catalog);
             if (revision != _revision) return;
             if (page > 1 && rows.Length == 0)
             {
                 // COUNT(*) OVER возвращается только вместе со строкой существующей страницы.
                 page = 1;
-                rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
+                rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter, _catalog);
                 if (revision != _revision) return;
                 // Один переход по новому COUNT. При повторном сокращении не показываем чужую страницу.
                 if (rows.FirstOrDefault()?.Total is int count && count > size)
                 {
                     page = 1 + (count - 1) / size;
-                    rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
+                    rows = await StoreDirectoryRow.ReadAsync(Persons, actor, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter, _catalog);
                     if (revision != _revision) return;
                     if (rows.Length == 0)
                     {
@@ -315,8 +319,18 @@
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (UnauthorizedAccessException) { if (revision == _revision) StopForIdentity(); }
-        catch (SqlException) { if (revision == _revision) _loaded = false; }
-        catch (FormatException error) { if (revision == _revision) _issue = error.Message; }
+        catch (SqlException)
+        {
+            if (revision != _revision) return;
+            _loaded = false;
+            if (_entry.Filter.Query != null) _issue="Не удалось проверить условия или получить склады. Повторите поиск.";
+        }
+        catch (FormatException error)
+        {
+            if (revision != _revision) return;
+            _loaded = false;
+            _issue = error.Message;
+        }
         finally
         {
             if (ReferenceEquals(_read, request)) _read = null;

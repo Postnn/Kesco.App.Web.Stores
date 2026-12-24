@@ -1,5 +1,6 @@
 using Clayzor.Lib.DALC;
 using Clayzor.Lib.Entities.Inventory;
+using Clayzor.Lib.Entities.Stores;
 using Microsoft.AspNetCore.Components.Authorization;
 
 namespace Kesco.App.Web.Stores.Services;
@@ -38,6 +39,9 @@ public sealed class StoreUserContext(AuthenticationStateProvider auth, [FromKeye
         }
         return login;
     }
+
+    /// <summary>Каталог текущего окна. Сопоставления поступают только из серверной регистрации.</summary>
+    internal StoreQueryCatalog Catalog(IEnumerable<StoreQueryRule> rules) => new(users,rules,RequireLoginAsync);
 
     /// <summary>Настройки окна на том же DS_user, где определён сотрудник.</summary>
     public Clayzor.Lib.Entities.Stores.StorePreferenceSession Preferences() =>
