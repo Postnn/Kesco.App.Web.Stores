@@ -31,11 +31,11 @@ public partial class Search
         ("Распорядитель","Распорядитель"),("ПодразделениеРаспорядителя","Подразделение распорядителя"),
         ("Примечание","Примечание"),("От","Начало действия"),("По","Конец действия")];
 
-    private void ResetEditor()
+    private void ResetEditor(DateOnly opened)
     {
         _editor.Dispose();
         _editor=new();
-        _editor.Restore(_entry);
+        _editor.Restore(_entry,opened);
         _visibility=null;
         _choices=[];
         _catalogIssue=null;
@@ -95,7 +95,6 @@ public partial class Search
             field.Value="";
             if(field.Key=="Text") _text="";
         }
-        if(field.Key=="Valid" && mode!=4 && field.Day==null) field.Day=DateTime.Today;
         Edit(field,true);
     }
 
@@ -110,6 +109,7 @@ public partial class Search
     {
         if(!Current(field) || field.Mode==4) return;
         field.Day=value?.Date;
+        field.InvalidDay=false;
         Edit(field,value!=null);
     }
 

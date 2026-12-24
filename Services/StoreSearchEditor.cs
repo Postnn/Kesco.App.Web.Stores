@@ -21,6 +21,7 @@ internal sealed class StoreCriterion(string key,string label,int initialMode,Sto
     internal int Mode=initialMode;
     internal string Value="";
     internal DateTime? Day;
+    internal bool InvalidDay;
     internal List<StoreOption> Selected=[];
     internal StoreSelectDataSource? Source;
     internal readonly ClaySelectOptions Options=new() { Label=label, Placeholder="Добавить", AutoSelectExactMatch=false,
@@ -69,6 +70,7 @@ internal sealed class StoreCriterion(string key,string label,int initialMode,Sto
         Dirty=true;
         Mode=_defaultMode;
         Day=null;
+        InvalidDay=false;
         Value="";
         Selected.Clear();
     }
@@ -97,7 +99,7 @@ internal sealed class StoreSearchEditor : IDisposable
     internal string Sort="";
     internal bool SortEdited,VisibilityEdited;
 
-    internal void Restore(StoreSearchEntry entry)
+    internal void Restore(StoreSearchEntry entry,DateOnly opened)
     {
         var f=entry.Filter;
         Sort=f.Sort;
@@ -150,12 +152,21 @@ internal sealed class StoreSearchEditor : IDisposable
             type.Selected=entry.Types.Select(id=>new StoreOption{Id=id,Name="#"+id}).ToList();
             type.Value=entry.Kind.HasValue?"группа "+entry.Kind:"";
         }
+        var date=this["Valid"];
+        var raw=entry.Conditions.FirstOrDefault(x=>x.Key=="StoreSrchValid")?.Value.Text;
+        // Выключенное поле не входит в Filter. Отсутствие означает день открытия, пустая строка — очистку.
+        if(raw==null) date.Day=opened.ToDateTime(TimeOnly.MinValue);
+        else if(raw.Length!=0)
+        {
+            if(DateTime.TryParseExact(raw,["yyyyMMdd","dd.MM.yyyy"],CultureInfo.InvariantCulture,DateTimeStyles.None,out var day))
+                date.Day=day;
+            else date.InvalidDay=true;
+        }
         if(f.Valid!=null)
         {
-            var date=this["Valid"];
             date.Applied=true;
             date.Mode=f.Valid.Mode;
-            date.Day=f.Valid.Day?.ToDateTime(TimeOnly.MinValue);
+            if(date.Mode!=4) date.Day=f.Valid.Day?.ToDateTime(TimeOnly.MinValue);
             date.Locked|=entry.Conditions.Any(x=>x.Key=="StoreActual" && x.Value.Fixed);
         }
         this["Name"].Locked|=entry.Conditions.Any(x=>x.Key=="StoreNoName" && x.Value.Fixed);
@@ -183,6 +194,7 @@ internal sealed class StoreSearchEditor : IDisposable
             return new(field.Mode,field.NeedsValue?field.Value:"");
         }
         var d=this["Valid"];
+        if(d.Applied && d.NeedsValue && d.InvalidDay) throw new FormatException("Недопустимая дата срока действия.");
         var valid=!d.Dirty || d.Locked?f.Valid:!d.Applied?null:
             new StoreValidity(d.Mode,d.Mode!=4 && d.Day.HasValue?DateOnly.FromDateTime(d.Day.Value):null);
         var query=this["Query"];

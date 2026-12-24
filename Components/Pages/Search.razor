@@ -338,6 +338,8 @@
         _issue = null;
         try
         {
+            var clock=Services.GetService<TimeProvider>()??TimeProvider.System;
+            var opened=DateOnly.FromDateTime(clock.GetLocalNow().Date);
             var address = new Uri(_address);
             var route = Navigation.ToBaseRelativePath(address.GetLeftPart(UriPartial.Path)).Trim('/');
             if (route.Length != 0 && !route.Equals("Search",StringComparison.OrdinalIgnoreCase)
@@ -357,10 +359,10 @@
             await Session.RequireAsync();
             if (revision != _revision || Session.CurrentUser != actor) return;
             _catalog = Session.Catalog(QueryRules);
-            _entry = StoreSearchEntry.Parse(address,settings.Values,DateOnly.FromDateTime(DateTime.Today),_catalog);
+            _entry = StoreSearchEntry.Parse(address,settings.Values,opened,_catalog);
             _preferences = _entry.Conditions.Any(x => x.Value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested)
                 ? null : settings;
-            ResetEditor();
+            ResetEditor(opened);
             _localClear = false;
             _acceptedText = _entry.Filter.Text;
             _acceptedSize = _grid.PageSize = _entry.PageSize;
