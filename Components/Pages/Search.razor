@@ -40,7 +40,15 @@
                 {
                     @LimitList("Коды типов складов", _entry.Types)
                 }
+                @if (EffectiveText is { } activeText)
+                {
+                    <details>
+                        <summary>Режим — Общий поиск</summary>
+                        <div>@activeText.Mode</div>
+                    </details>
+                }
                 @foreach (var item in _entry.Conditions.Where(x => x.Applied && !x.Editable &&
+                    x.Key is not ("StoreSrchTextMode" or "StoreHowSearch" or "StoreSrchChecked") &&
                     x.Key is not ("StoreKindType" or "StoreType") && !x.Key.Contains("Except") && x.Value.Text != null))
                 {
                     <details>
@@ -107,7 +115,11 @@
     private CancellationTokenSource? _read;
     private StorePreferenceSession? _preferences;
     private Task _saving = Task.CompletedTask;
-    private string? _acceptedText;
+    private StoreText? _acceptedText;
+    private bool _localClear;
+    private StoreText? EffectiveText => !_textEdited ? _entry.Filter.Text :
+        string.IsNullOrEmpty(_text) ? null :
+        new(_entry.Filter.Text?.Mode is >=11 and <=22 ? _entry.Filter.Text.Mode : 11, _text);
     private bool _textEdited;
     private int _acceptedSize;
     private StoreDirectoryRow[] _rows = [];
@@ -132,9 +144,9 @@
             var parameters = new StoreParameters(address);
             if (StoreReturnOptions.Parse(parameters).RequiresReceiver)
                 throw new FormatException("Режим выбора склада пока недоступен.");
-            var actor = await Session.RequireAsync();
-            if (revision != _revision) return;
             await _saving;
+            if (revision != _revision) return;
+            var actor = await Session.RequireAsync();
             if (revision != _revision) return;
             var settings = Session.Preferences();
             if (StoreSearchEntry.UsesPreferences(address))
@@ -144,7 +156,8 @@
             _preferences = _entry.Conditions.Any(x => x.Value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested)
                 ? null : settings;
             _textEdited = false;
-            _acceptedText = _entry.Search;
+            _localClear = false;
+            _acceptedText = _entry.Filter.Text;
             _acceptedSize = _grid.PageSize = _entry.PageSize;
             _text = _entry.Search;
             _ready = true;
@@ -187,7 +200,7 @@
 
     private void ChangeText(string? value)
     {
-        if (_text == value) return;
+        if (!_ready || _text == value) return;
         _textEdited = true;
         _text = value;
         _revision++;
@@ -214,10 +227,7 @@
         try
         {
             // Смена размера в гриде может опередить завершение предыдущего чтения.
-            var filter = _entry.Filter;
-            if (_textEdited)
-                filter = filter with { Text = string.IsNullOrEmpty(_text) ? null :
-                    new(filter.Text?.Mode is >=11 and <=22 ? filter.Text.Mode : 11, _text) };
+            var filter = _entry.Filter with { Text = EffectiveText };
             var rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
             if (revision != _revision) return;
             if (page > 1 && rows.Length == 0)
@@ -226,16 +236,29 @@
                 page = 1;
                 rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
                 if (revision != _revision) return;
+                // Один переход по новому COUNT. При повторном сокращении не показываем чужую страницу.
+                if (rows.FirstOrDefault()?.Total is int count && count > size)
+                {
+                    page = 1 + (count - 1) / size;
+                    rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
+                    if (revision != _revision) return;
+                    if (rows.Length == 0)
+                    {
+                        _loaded = false;
+                        _issue = "Список снова изменился. Повторите поиск.";
+                        return;
+                    }
+                }
             }
             _rows = rows;
             _total = rows.FirstOrDefault()?.Total ?? 0;
             _grid.PageSize = size;
             _page = page;
             _loaded = true;
-            if (_preferences is {} preferences && (!_saving.IsCompleted || _acceptedText != _text || _acceptedSize != size))
+            if (_preferences is {} preferences && (!_saving.IsCompleted || _acceptedText != filter.Text || _acceptedSize != size || _localClear))
             {
                 var previous = _saving;
-                _saving = SavePreferencesAsync(previous,preferences,revision,size,_text ?? "");
+                _saving = SavePreferencesAsync(previous,preferences,revision,size,filter.Text);
                 await _saving;
             }
         }
@@ -250,30 +273,31 @@
     }
 
     // Сохраняем только принятые изменения обычного каталога. Закрытие окна не запускает повторную запись.
-    private async Task SavePreferencesAsync(Task previous, StorePreferenceSession settings, int revision, int size, string text)
+    private async Task SavePreferencesAsync(Task previous, StorePreferenceSession settings, int revision, int size, StoreText? condition)
     {
         await previous;
         if (_revision != revision || settings != _preferences) return;
-        if (_acceptedText != text)
+        const string warning = "Текст очищен только в этом окне. При удалении последней галочки восстановятся общие условия.";
+        if (_localClear && condition == null) _issue = warning;
+        if (_acceptedText != condition)
         {
+            var text = condition?.Value ?? "";
             var flags = (settings.Values.GetValueOrDefault("StoreSrchChecked") ?? "")
                 .Split([',',' '],StringSplitOptions.RemoveEmptyEntries)
                 .Where(x => !x.Equals("Text",StringComparison.OrdinalIgnoreCase)).ToList();
             // При очистке сначала снимаем флаг, иначе удаление ключа вернёт общий текст.
-            if (text.Length == 0)
+            _localClear = condition == null && flags.Count == 0 && settings.InheritsChecks;
+            if (_localClear) _issue = warning;
+            else if (condition == null)
             {
-                if (flags.Count == 0 && settings.InheritsChecks)
-                {
-                    _issue = "Текст очищен только в этом окне. При удалении последней галочки восстановятся общие условия.";
-                    return;
-                }
                 settings.Edit("StoreSrchChecked",string.Join(",",flags));
+                settings.Edit("StoreSrchText",text);
             }
-            settings.Edit("StoreSrchText",text);
-            if (text.Length != 0)
+            else
             {
-                if (_entry.Filter.Text?.Mode is not (>=11 and <=22) && settings.Values.ContainsKey("StoreSrchTextMode"))
-                    settings.Edit("StoreSrchTextMode","11");
+                settings.Edit("StoreSrchText",text);
+                if (settings.Values.ContainsKey("StoreSrchTextMode"))
+                    settings.Edit("StoreSrchTextMode",condition.Mode.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 flags.Add("Text");
                 settings.Edit("StoreSrchChecked",string.Join(",",flags));
             }
@@ -283,16 +307,21 @@
         {
             await settings.PageCloseAsync();
             if (settings != _preferences) return;
-            _acceptedText = text;
+            _acceptedText = condition;
             _acceptedSize = size;
         }
-        catch (UnauthorizedAccessException error)
+        catch (UnauthorizedAccessException)
         {
-            if (settings == _preferences)
-            {
-                _preferences = null;
-                if (_revision == revision) _issue = error.Message;
-            }
+            // Отказ относится ко всему владельцу, включая открытие другого CLID, ожидающее эту задачу.
+            Session.Invalidate();
+            _revision++;
+            _read?.Cancel();
+            _preferences = null;
+            _ready = _loaded = _loading = false;
+            _rows = [];
+            _total = 0;
+            _text = null;
+            _issue = "Не подтверждён сотрудник. Поиск остановлен. Повторно откройте форму.";
         }
         catch (SqlException)
         {

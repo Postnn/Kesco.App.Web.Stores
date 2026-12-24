@@ -8,6 +8,10 @@ namespace Kesco.App.Web.Stores.Services;
 public sealed class StoreUserContext(AuthenticationStateProvider auth, [FromKeyedServices("DS_user")] DbManager users)
 {
     private Task<Employee?>? _loading;
+    private int? _ownerId;
+
+    /// <summary>После отказа текущая сессия может восстановить только первоначального сотрудника.</summary>
+    internal void Invalidate() => CurrentUser = null;
 
     /// <summary>Настройки окна на том же DS_user, где определён сотрудник.</summary>
     public Clayzor.Lib.Entities.Stores.StorePreferenceSession Preferences() =>
@@ -26,6 +30,9 @@ public sealed class StoreUserContext(AuthenticationStateProvider auth, [FromKeye
         {
             var employee = await task;
             if (employee is not { Id: > 0 }) throw new UnauthorizedAccessException("Не определён текущий сотрудник.");
+            if (_ownerId.HasValue && employee.Id != _ownerId)
+                throw new UnauthorizedAccessException("Изменился сотрудник. Откройте новую сессию.");
+            _ownerId = employee.Id;
             return CurrentUser = employee;
         }
         finally { if (ReferenceEquals(task, _loading)) _loading = null; }

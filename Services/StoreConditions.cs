@@ -101,7 +101,10 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
         else if (!active) return null;
         if (mode > 4) throw new FormatException("Недопустимый режим срока действия.");
         if (mode < 4 && value == "" && Get("StoreSrchValid").Text == null)
+        {
+            Conditions.Add(new("StoreSrchValid",new(today.ToString("dd.MM.yyyy",CultureInfo.InvariantCulture),StoreOrigin.Default),false,true));
             return new(mode,today);
+        }
         if (mode == 4 || value == "") return new(mode,null);
         if (!DateOnly.TryParseExact(value,["yyyyMMdd","dd.MM.yyyy"],CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))
             throw new FormatException("Недопустимая дата.");
