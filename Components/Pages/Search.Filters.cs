@@ -79,7 +79,15 @@ public partial class Search
             {
                 var child=_editor[key];
                 if(child.Locked) continue;
-                if(child.Selected.Count!=0) child.Clear();
+                if(child.Selected.Count!=0)
+                {
+                    if(child.NeedsValue) child.Clear();
+                    else
+                    {
+                        child.Selected.Clear();
+                        child.Dirty=true;
+                    }
+                }
                 RefreshPicker(child);
             }
         }
