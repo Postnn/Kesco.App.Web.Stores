@@ -6,7 +6,7 @@ namespace Kesco.App.Web.Stores.Services;
 /// <summary>Применённое условие и его источник. Редактируется только общий текст текущей формы.</summary>
 public sealed record StoreCondition(string Key, StoreValue Value, bool Editable, bool Applied);
 
-internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<string,string>? saved)
+internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<string,string>? saved, DateOnly today)
 {
     internal static readonly Dictionary<string,string> Fields = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -28,6 +28,11 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
     {
         if (_values.TryGetValue(key,out var known)) return known;
         var direct = p.ResolveRequest(key);
+        if (key.StartsWith("StoreSrch",StringComparison.Ordinal) && direct.Text == "" && key != "StoreSrchValid")
+        {
+            var hint = p.Read("_"+key);
+            direct = hint == null ? new(null,StoreOrigin.Default) : new(hint,StoreOrigin.Suggested);
+        }
         if (direct.Origin != StoreOrigin.Direct && saved != null && saved.TryGetValue(key,out var stored))
             direct = new(stored,StoreOrigin.Saved);
         return _values[key] = direct;
@@ -44,7 +49,10 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
             key = old;
             value = p.ResolveRequest(old);
         }
-        var active = suffix == "Text" || value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested ||
+        // Прямое ограничение не наследует исключение или проверку наличия из профиля.
+        if (value.Fixed && mode.Origin is StoreOrigin.Saved or StoreOrigin.Suggested)
+            mode = new(null,StoreOrigin.Default);
+        var active = value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested ||
             mode.Origin is StoreOrigin.Direct or StoreOrigin.Suggested || _checked.Contains(Fields[suffix],StringComparer.OrdinalIgnoreCase);
         if (value.Origin != StoreOrigin.Default || mode.Origin != StoreOrigin.Default || active)
             Conditions.Add(new(key,value,suffix=="Text",active));
@@ -59,6 +67,7 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
     {
         var (value,mode,active) = Read(key,1);
         if (!active) return null;
+        if (mode >= 3 && value.Length != 0 && Get("StoreSrch"+key).Fixed) throw Conflict();
         if (mode is <1 or >4 || mode <= 2 && value.Length == 0) throw new FormatException("Не задано условие " + key);
         var ids = key == "Type" ? StoreSearchEntry.ParseTypes(value) : StoreParameters.Codes(key,value);
         return new(mode,ids);
@@ -85,12 +94,14 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
         if (p.ResolveRequest("StoreActual").Text is {} actual)
         {
             if (active) throw Conflict();
-            if (actual is "0" or "1") return new(actual=="1" ? 0 : 1,DateOnly.FromDateTime(DateTime.Today));
+            if (actual is "0" or "1") return new(actual=="1" ? 0 : 1,today);
             if (actual.Length != 8) throw new FormatException("Ожидается дата yyyyMMdd.");
             value = actual;
         }
         else if (!active) return null;
         if (mode > 4) throw new FormatException("Недопустимый режим срока действия.");
+        if (mode < 4 && value == "" && Get("StoreSrchValid").Text == null)
+            return new(mode,today);
         if (mode == 4 || value == "") return new(mode,null);
         if (!DateOnly.TryParseExact(value,["yyyyMMdd","dd.MM.yyyy"],CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))
             throw new FormatException("Недопустимая дата.");
@@ -100,8 +111,9 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
     internal StoreSearchEntry Apply(StoreSearchEntry entry)
     {
         _checked = (Get("StoreSrchChecked").Text ?? "").Split([' ',','],StringSplitOptions.RemoveEmptyEntries);
-        if (_checked.Any(x => !Fields.Values.Contains(x,StringComparer.OrdinalIgnoreCase)) ||
-            !string.IsNullOrEmpty(Get("StoreSrchQuery").Text)) throw new FormatException("Дополнительное условие недоступно.");
+        var query = Get("StoreSrchQuery");
+        if (query.Origin != StoreOrigin.Default) Conditions.Add(new("StoreSrchQuery",query,false,false));
+        if (_checked.Any(x => !Fields.Values.Contains(x,StringComparer.OrdinalIgnoreCase))) throw new FormatException("Дополнительное условие недоступно.");
         if (Get("StoreSrchResults").Origin != StoreOrigin.Default && p.ResolveRequest("StoreSize").Origin != StoreOrigin.Default)
             throw Conflict();
         var sort = StorePreferenceSession.Sort(Get("StoreSrchSort").Text ?? "");
@@ -122,6 +134,11 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
             "StoreExcept","_StoreExcept","StoreSrchExceptions","_StoreSrchExceptions","StoreSrchResults","StoreSrchSort","StoreSrchFields","StoreSrchChecked"})
         {
             var v = key.Contains("Except") ? new StoreValue(p.Read(key),key.StartsWith('_') ? StoreOrigin.Suggested : StoreOrigin.Direct) : Get(key);
+            if (key == "StoreSrchSort" && v.Text != null)
+            {
+                Conditions.Add(new(key,v with { Text=sort },false,sort.Length != 0));
+                continue;
+            }
             if (v.Text != null) Conditions.Add(new(key,v,false,key != "StoreType" || !entry.Kind.HasValue));
         }
         return entry with { Filter=filter, Search=filter.Text?.Value ?? "", PageSize=limit, Conditions=Conditions.ToArray() };

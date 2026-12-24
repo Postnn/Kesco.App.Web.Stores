@@ -1,0 +1,58 @@
+@using Clayzor.Lib.Entities.Stores
+@using Clayzor.Lib.Web.Controls.Components.Select
+@using Clayzor.Lib.Web.DBSelect.Stores
+@implements IDisposable
+
+@if (_source != null)
+{
+    <ClaySelect @key="_source" TItem="StoreOption" TValue="int?" DataSource="_source"
+                Value="_value" ValueChanged="Accept" ValueSelector="@(item => (int?)item.Id)"
+                TextSelector="@(item => item.DisplayName)" Options="_options" />
+}
+
+@code {
+    /// <summary>Компания, которой принадлежит подразделение.</summary>
+    [Parameter, EditorRequired] public int Company { get; set; }
+    /// <summary>Создаёт новый источник с ограничением текущей компании.</summary>
+    [Parameter, EditorRequired] public Func<StoreScope, StoreSelectDataSource> CreateSource { get; set; } = default!;
+    /// <summary>Исходный выбор при первом открытии.</summary>
+    [Parameter] public int? InitialId { get; set; }
+    /// <summary>Сообщает владельцу о выборе или обязательном сбросе.</summary>
+    [Parameter] public EventCallback<int?> DepartmentChanged { get; set; }
+
+    private readonly ClaySelectOptions _options = new() { AutoSelectExactMatch = false };
+    private StoreSelectDataSource? _source;
+    private int? _company, _value;
+    private EventCallback<int?> Accept;
+
+    /// <inheritdoc/>
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_company == Company) return;
+        var first = _company == null;
+        _company = Company;
+        _value = first && Company > 0 ? InitialId : null;
+        var old = _source;
+        _source = null;
+        old?.Dispose();
+        if (Company > 0)
+        {
+            var current = _source = CreateSource(new(StoreCatalog.Department,[Company],[]));
+            Accept = EventCallback.Factory.Create<int?>(this, async id =>
+            {
+                if (current != _source) return;
+                _value = id;
+                await DepartmentChanged.InvokeAsync(id);
+            });
+        }
+        if (!first) await DepartmentChanged.InvokeAsync(null);
+    }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        var old = _source;
+        _source = null;
+        old?.Dispose();
+    }
+}

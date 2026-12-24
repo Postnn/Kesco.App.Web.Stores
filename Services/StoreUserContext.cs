@@ -11,7 +11,9 @@ public sealed class StoreUserContext(AuthenticationStateProvider auth, [FromKeye
 
     /// <summary>Настройки окна на том же DS_user, где определён сотрудник.</summary>
     public Clayzor.Lib.Entities.Stores.StorePreferenceSession Preferences() =>
-        new(new Clayzor.Lib.Entities.Stores.StorePreferences(users, CurrentUser ?? throw new UnauthorizedAccessException()));
+        new(new Clayzor.Lib.Entities.Stores.StorePreferences(users, CurrentUser ?? throw new UnauthorizedAccessException(),
+            async () => (await auth.GetAuthenticationStateAsync()).User.Identity is { IsAuthenticated: true } identity
+                ? identity.Name : null));
     /// <summary>Сотрудник, полученный по Windows-идентичности текущей сессии.</summary>
     public Employee? CurrentUser { get; private set; }
 

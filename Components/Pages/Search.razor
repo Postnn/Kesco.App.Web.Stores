@@ -108,6 +108,7 @@
     private StorePreferenceSession? _preferences;
     private Task _saving = Task.CompletedTask;
     private string? _acceptedText;
+    private bool _textEdited;
     private int _acceptedSize;
     private StoreDirectoryRow[] _rows = [];
     private string? _text, _issue;
@@ -142,6 +143,7 @@
             _entry = StoreSearchEntry.Parse(address,settings.Values);
             _preferences = _entry.Conditions.Any(x => x.Value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested)
                 ? null : settings;
+            _textEdited = false;
             _acceptedText = _entry.Search;
             _acceptedSize = _grid.PageSize = _entry.PageSize;
             _text = _entry.Search;
@@ -186,6 +188,7 @@
     private void ChangeText(string? value)
     {
         if (_text == value) return;
+        _textEdited = true;
         _text = value;
         _revision++;
         _read?.Cancel();
@@ -211,7 +214,10 @@
         try
         {
             // Смена размера в гриде может опередить завершение предыдущего чтения.
-            var filter = _entry.Filter with { Text = new(_entry.Filter.Text?.Mode ?? 11, _text ?? "") };
+            var filter = _entry.Filter;
+            if (_textEdited)
+                filter = filter with { Text = string.IsNullOrEmpty(_text) ? null :
+                    new(filter.Text?.Mode is >=11 and <=22 ? filter.Text.Mode : 11, _text) };
             var rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
             if (revision != _revision) return;
             if (page > 1 && rows.Length == 0)
@@ -248,7 +254,30 @@
     {
         await previous;
         if (_revision != revision || settings != _preferences) return;
-        if (_acceptedText != text) settings.Edit("StoreSrchText",text);
+        if (_acceptedText != text)
+        {
+            var flags = (settings.Values.GetValueOrDefault("StoreSrchChecked") ?? "")
+                .Split([',',' '],StringSplitOptions.RemoveEmptyEntries)
+                .Where(x => !x.Equals("Text",StringComparison.OrdinalIgnoreCase)).ToList();
+            // При очистке сначала снимаем флаг, иначе удаление ключа вернёт общий текст.
+            if (text.Length == 0)
+            {
+                if (flags.Count == 0 && settings.InheritsChecks)
+                {
+                    _issue = "Текст очищен только в этом окне. При удалении последней галочки восстановятся общие условия.";
+                    return;
+                }
+                settings.Edit("StoreSrchChecked",string.Join(",",flags));
+            }
+            settings.Edit("StoreSrchText",text);
+            if (text.Length != 0)
+            {
+                if (_entry.Filter.Text?.Mode is not (>=11 and <=22) && settings.Values.ContainsKey("StoreSrchTextMode"))
+                    settings.Edit("StoreSrchTextMode","11");
+                flags.Add("Text");
+                settings.Edit("StoreSrchChecked",string.Join(",",flags));
+            }
+        }
         if (_acceptedSize != size) settings.Edit("StoreSrchResults",size.ToString(System.Globalization.CultureInfo.InvariantCulture));
         try
         {
@@ -256,6 +285,14 @@
             if (settings != _preferences) return;
             _acceptedText = text;
             _acceptedSize = size;
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            if (settings == _preferences)
+            {
+                _preferences = null;
+                if (_revision == revision) _issue = error.Message;
+            }
         }
         catch (SqlException)
         {

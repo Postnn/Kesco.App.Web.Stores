@@ -40,7 +40,11 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
     public static StoreSearchEntry Parse(Uri address) => Parse(address,null);
 
     /// <summary>Вход обычного каталога с настройками выбранного CLID.</summary>
-    public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved)
+    public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved) =>
+        Parse(address,saved,DateOnly.FromDateTime(DateTime.Today));
+
+    /// <summary>Применяет календарный день на момент открытия, в том числе для старого StoreActual.</summary>
+    public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved, DateOnly today)
     {
         var query = QueryHelpers.ParseQuery(address.Query);
         var parameters = new StoreParameters(address);
@@ -76,6 +80,6 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
             parameters.ResolveRequest("StoreSrchExceptions").Origin != StoreOrigin.Default)
             throw StoreConditions.Conflict();
         var preferences = UsesPreferences(address) ? saved : null;
-        return new StoreConditions(parameters,preferences).Apply(new(text,client,excluded,kind,types));
+        return new StoreConditions(parameters,preferences,today).Apply(new(text,client,excluded,kind,types));
     }
 }
