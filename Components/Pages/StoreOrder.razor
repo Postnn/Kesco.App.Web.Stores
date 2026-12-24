@@ -1,0 +1,174 @@
+@page "/StoreOrder"
+@page "/StoreOrder.aspx"
+@using Clayzor.Lib.Entities.Stores
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Kesco.App.Web.Stores.Services
+@inject StoreUserContext Session
+@inject DbManager Persons
+@inject IServiceProvider Services
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@implements IDisposable
+
+<PageTitle>План отчёта по складам</PageTitle>
+<NavigationLock ConfirmExternalNavigation="@(_plan?.Dirty==true)" />
+<ClayEntityForm Loading="_busy">
+    <Toolbar>
+        <MudText Typo="Typo.h6">План отчёта по складам</MudText>
+        <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(false))">Применить</MudButton>
+        <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(true))">ОК</MudButton>
+        <MudButton Disabled="Locked" OnClick="@(()=>Request(0))">Закрыть</MudButton>
+    </Toolbar>
+    <ChildContent>
+        @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
+        @if(_pending is {} target)
+        {
+            <MudText>Сохранить изменения текущего отчёта?</MudText>
+            <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(false))">Сохранить</MudButton>
+            <MudButton Disabled="@(_busy || _unknown)" OnClick="@(()=>Load(target,[]))">Отбросить</MudButton>
+            <MudButton OnClick="@(()=>_pending=null)" Disabled="_busy">Остаться</MudButton>
+        }
+        <MudSelect T="int" Value="@(_plan?.Report??0)" ValueChanged="Request" Label="Отчёт" Variant="Variant.Outlined" Disabled="Locked">
+            @foreach(var report in _choices){<MudSelectItem Value="report.Id">@report.Name</MudSelectItem>}
+        </MudSelect>
+        @if(_plan is {} plan)
+        {
+            @if(Access==null){<MudText>Для записи требуется подтверждение прав на полный состав отчёта.</MudText>}
+            <MudText>Всего @plan.Rows.Count. Выбраны @string.Join(", ",plan.Rows.Where(x=>plan.Selected.Contains(x.Id)).Select(x=>x.Name))</MudText>
+            <MudButton Disabled="Locked" OnClick="@(()=>plan.Insert(0))">В начало</MudButton>
+            <MudButton Disabled="Locked" OnClick="@(()=>plan.Step(false))">Выше</MudButton>
+            <MudButton Disabled="Locked" OnClick="@(()=>plan.Step(true))">Ниже</MudButton>
+            <MudButton Disabled="Locked" OnClick="@(()=>plan.Insert(plan.Rows.Count))">В конец</MudButton>
+            <MudButton Disabled="Locked" OnClick="@(()=>_confirm=true)">Исключить</MudButton>
+            <MudButton Disabled="Locked" OnClick="@(()=>Load(plan.Report,[]))">Сбросить</MudButton>
+            @if(_confirm)
+            {
+                <MudButton Disabled="Locked" OnClick="@(()=>{plan.Exclude();_confirm=false;})">Подтвердить исключение</MudButton>
+                <MudButton OnClick="@(()=>_confirm=false)">Отменить исключение</MudButton>
+            }
+            <MudTextField T="string" Label="Исходный № или название, числовое в кавычках" Variant="Variant.Outlined" Immediate="true"
+                Disabled="Locked" @bind-Value="_target" OnKeyDown="@(e=>{if(e.Key=="Enter") Insert();})" />
+            <MudButton Disabled="Locked" OnClick="Insert">Вставить после</MudButton>
+            <ClayGrid TEntity="StorePosition" Options="_options" Items="@plan.Rows.ToArray()" TotalCount="plan.Rows.Count">
+                <ColumnDefs>
+                    <ClayColumnDef ColumnId="1" SqlName="Position" DisplayName="№ / исходный №" />
+                    <ClayColumnDef ColumnId="2" SqlName="Name" DisplayName="Склад" />
+                    <ClayColumnDef ColumnId="3" SqlName="Kind" DisplayName="Тип и ресурс" />
+                    <ClayColumnDef ColumnId="4" SqlName="Keeper" DisplayName="Хранитель / распорядитель" />
+                    <ClayColumnDef ColumnId="5" SqlName="Start" DisplayName="Период" />
+                </ColumnDefs>
+                <Columns>
+                    <ClayColumn TEntity="StorePosition" ColumnId="1">
+                        <CellTemplate>
+                            <ClayCheckbox State="@plan.Selected.Contains(context.Item.Id)" Disabled="Locked"
+                                Label="@($"{plan.Rows.IndexOf(context.Item)+1} / {Array.IndexOf(plan.Original,context.Item)+1}")"
+                                StateChanged="@(x=>Select(plan,context.Item.Id,x==true))" />
+                        </CellTemplate>
+                    </ClayColumn>
+                    <ClayColumn TEntity="StorePosition" ColumnId="2">
+                        <CellTemplate>
+                            <span draggable="true" @ondragstart="@(()=>_drag=plan.Selected.Contains(context.Item.Id))"
+                                @ondragend="@(()=>_drag=false)" @ondragover:preventDefault
+                                @ondrop="@(()=>{if(_drag && !Locked) plan.Drop(context.Item.Id);_drag=false;})">@context.Item.Name</span>
+                        </CellTemplate>
+                    </ClayColumn>
+                    <ClayColumn TEntity="StorePosition" ColumnId="3" TextSelector="@(x=>x.Kind+" / "+x.Resource)" />
+                    <ClayColumn TEntity="StorePosition" ColumnId="4" TextSelector="@(x=>x.Keeper+" / "+x.Manager)" />
+                    <ClayColumn TEntity="StorePosition" ColumnId="5" TextSelector="@(x=>$"{x.Start:dd.MM.yyyy} — {x.End:dd.MM.yyyy}")" />
+                </Columns>
+            </ClayGrid>
+        }
+    </ChildContent>
+</ClayEntityForm>
+@code {
+    private readonly ClayGridOptions _options=new(){Id="store-plan",ShowPagination=false,ShowToolbar=false,AllowSorting=false,EnableValueFilter=false};
+    private StorePlan? _plan;
+    private StoreOption[] _choices=[];
+    private string? _error;
+    private string _target="";
+    private int? _pending;
+    private int _version;
+    private bool _busy,_confirm,_drag,_unknown;
+    private bool Locked=>_busy || _unknown || _pending!=null;
+    private IStoreWriteAccess? Access=>Services.GetService<IStoreWriteAccess>();
+    private bool CanSave=>!_busy && !_unknown && _plan!=null && Access!=null;
+
+    /// <inheritdoc/>
+    protected override async Task OnInitializedAsync()
+    {
+        if(!RendererInfo.IsInteractive) return;
+        try
+        {
+            var entry=StoreOrderEntry.Parse(new Uri(Nav.Uri));
+            var actor=await Session.RequireAsync();
+            _choices=await StorePlanData.ChoicesAsync(Persons,default);
+            var report=entry.ReportId;
+            if(report==null)
+            {
+                var prefs=Session.Preferences();
+                await prefs.OpenAsync(new(actor.Id,entry.ClientId,false));
+                if(int.TryParse(prefs.Values.GetValueOrDefault("StoreRprtType"),out int saved) && _choices.Any(x=>x.Id==saved)) report=saved;
+            }
+            if(report!=null) await Load(report.Value,entry.Selected);
+        }
+        catch(Exception){_error="Невозможно открыть отчёт.";}
+    }
+
+    private void Select(StorePlan plan,int id,bool value)
+    {
+        if(Locked || plan!=_plan) return;
+        if(value) plan.Selected.Add(id);else plan.Selected.Remove(id);
+    }
+    private void Insert()
+    {
+        if(!Locked) _error=_plan?.After(_target)==true?null:"Не найдена однозначная цель вне выделения.";
+    }
+    private async Task Request(int report)
+    {
+        if(Locked) return;
+        if(_plan?.Dirty==true) _pending=report;
+        else await Load(report,[]);
+    }
+    private async Task Load(int report,int[] selected)
+    {
+        var version=++_version;
+        _busy=true;
+        try
+        {
+            if(report==0){await JS.InvokeVoidAsync("storesWindow.close");return;}
+            await Session.RequireAsync();
+            var data=await StorePlanData.ReadAsync(Persons,report,selected,default);
+            if(version!=_version)return;
+            _plan=data;
+            _options.PageSize=Math.Max(1,data.Rows.Count);
+            _pending=null;
+            _confirm=_drag=false;
+            _target="";
+            _error=null;
+        }
+        catch(Exception){_error="Отчёт недоступен. Исходный план сохранён.";}
+        finally {if(version==_version)_busy=false;}
+    }
+    private async Task Save(bool close)
+    {
+        if(!CanSave || _plan==null) return;
+        var version=_version;
+        _busy=true;
+        try
+        {
+            var actor=await Session.RequireAsync();
+            var saved=await StorePlanData.SaveAsync(Persons,Access!,actor,_plan,default);
+            if(version!=_version)return;
+            _plan=saved;
+            _error=null;
+            if(_pending is {} next) await Load(next,[]);
+            else if(close) await JS.InvokeVoidAsync("storesWindow.close");
+        }
+        catch(StoreCommitUnknownException ex){_error=ex.Message;_unknown=true;}
+        catch(Exception){_error="План не сохранён. Проверьте права и актуальность состава.";}
+        finally {if(version==_version)_busy=false;}
+    }
+    /// <inheritdoc/>
+    public void Dispose()=>_version++;
+}
