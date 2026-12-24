@@ -18,26 +18,31 @@
         <MudText Typo="Typo.h6">@Title @(Dirty?"*":"")</MudText>
         @if(_card!=null)
         {
-            <MudButton Class="store-ok" Disabled="@(_saving || _unknown || _done || !Writable && (_card.Id==0 || Dirty))" OnClick="@(()=>SaveAsync(true))">ОК</MudButton>
+            <MudButton Class="store-ok" Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || !Writable && (_card.Id==0 || Dirty))" OnClick="@(()=>SaveAsync(true))">ОК</MudButton>
             <MudButton Class="store-apply-card" Disabled="@(_saving || !Writable || !Dirty && _card.Id!=0)" OnClick="@(()=>SaveAsync(false))">Применить</MudButton>
-            <MudButton Disabled="@(_saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="@(()=>SaveAsync(false,true))">Экспорт в 1С</MudButton>
+            <MudButton Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="@(()=>SaveAsync(false,true))">Экспорт в 1С</MudButton>
             <MudButton Disabled="_saving" OnClick="@(()=>_cancel=true)">Отмена</MudButton>
         }
     </Toolbar>
     <ChildContent>
         @if(_card is {} row)
         {
-            @if(!Writable && !_unknown && !_done){<MudText>Запись отключена до подтверждения прав и контракта процедуры.</MudText>}
+            @if(_conflictingDraft!=null)
+            {
+                <ClayAlert Severity="Severity.Warning" Message="Черновик сохранён, но исходная версия склада или участие в отчётах изменились. Запись заблокирована. Скопируйте нужный ввод и выберите «Отмена» → «Сбросить» для перечитывания." />
+            }
+            else if(Services.GetService<IStoreWriteAccess>()==null){<MudText>Запись отключена до подтверждения прав и контракта процедуры.</MudText>}
             @if(_cancel)
             {
                 <MudButton OnClick="CloseAsync">Закрыть без сохранения</MudButton>
                 <MudButton OnClick="ResetAsync" Disabled="_unknown">Сбросить</MudButton>
                 <MudButton OnClick="@(()=>_cancel=false)">Продолжить</MudButton>
             }
-            <MudForm @ref="_fields">
+            <fieldset disabled="@InputLocked" inert="@InputLocked" style="border:0;padding:0;margin:0;min-width:0">
+            <MudForm @ref="_fields" Disabled="InputLocked">
             <MudGrid @key="_version" Spacing="2">
                 <MudItem xs="12" md="6"><StoreField Label="Тип склада" Scope="@(new(StoreCatalog.Type,[],[],GroupId:_group))" Value="row.Type" Changed="SetType" /></MudItem>
-                <MudItem xs="12" md="6"><MudTextField T="string" Label="@(StoreRules.Bank(row.Type)?"Номер счёта":"Склад")" Disabled="row.Unknown" Value="row.Name" Immediate="true" AutoFocus="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Name=x}))" /></MudItem>
+                <MudItem xs="12" md="6"><MudTextField T="string" Label="@(StoreRules.Bank(row.Type)?"Номер счёта":"Склад")" Disabled="@(row.Unknown || InputLocked)" Value="row.Name" Immediate="true" AutoFocus="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Name=x}))" /></MudItem>
                 <MudItem xs="12" md="6"><StoreField Label="@(StoreRules.Bank(row.Type)?"Банк":"Хранитель")" Scope="@(new(StoreRules.Bank(row.Type)?StoreCatalog.Bank:StoreCatalog.Keeper,[],[]))" Value="row.Keeper" Changed="@(x=>ChangeContext(row with{Keeper=x?.Id}))" /></MudItem>
                 <MudItem xs="12" md="6"><StoreField Label="Распорядитель" Scope="@(new(StoreCatalog.Keeper,[],[]))" Value="row.Manager" Changed="@(x=>ChangeContext(row with{Manager=x?.Id,Department=null}))" /></MudItem>
                 <MudItem xs="12" md="6"><StoreField Label="@(StoreRules.Bank(row.Type) || row.Type is 11 or 12?"Валюта":"Ресурс")" Scope="@(_root is >0?new(StoreCatalog.Resource,[_root.Value],[]):null)" Value="row.Resource" Changed="@(x=>ChangeContext(row with{Resource=x?.Id}))" /></MudItem>
@@ -52,12 +57,12 @@
                 }
                 @if(StoreRules.Bank(row.Type))
                 {
-                    <MudItem xs="12" md="6"><ClayCheckbox Label="Номер неизвестен" State="row.Unknown" StateChanged="@(x=>Change(row with{Unknown=x==true}))" /></MudItem>
+                    <MudItem xs="12" md="6"><ClayCheckbox Label="Номер неизвестен" Disabled="InputLocked" State="row.Unknown" StateChanged="@(x=>Change(row with{Unknown=x==true}))" /></MudItem>
                     @if(row.Type==2)
                     {
-                        <MudItem xs="12" md="6"><MudTextField T="string" Label="IBAN" Disabled="row.Unknown" Value="row.Iban" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Iban=x}))" /></MudItem>
+                        <MudItem xs="12" md="6"><MudTextField T="string" Label="IBAN" Disabled="@(row.Unknown || InputLocked)" Value="row.Iban" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Iban=x}))" /></MudItem>
                     }
-                <MudItem xs="12" md="6"><MudTextField T="string" Label="Филиал" Value="row.Branch" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Branch=x}))" /></MudItem>
+                <MudItem xs="12" md="6"><MudTextField T="string" Label="Филиал" Disabled="InputLocked" Value="row.Branch" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Branch=x}))" /></MudItem>
                 }
                 @if(row.Start>DateTime.Today || row.End<DateTime.Today)
                 {
@@ -65,11 +70,11 @@
                 }
                 <MudItem xs="12" md="6"><ClayDatePicker Value="row.Start" ValueChanged="@(x=>Change(row with{Start=x}))" Options="@(new ClayDatePickerOptions{Label="Действует с"})" /></MudItem>
                 <MudItem xs="12" md="6"><ClayDatePicker Value="row.End" ValueChanged="@(x=>Change(row with{End=x}))" Options="@(new ClayDatePickerOptions{Label="По включительно"})" /></MudItem>
-                <MudItem xs="12"><MudTextField T="string" Label="Примечание" Value="row.Note" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Note=x}))" /></MudItem>
-                @foreach(var report in _reports)
+                <MudItem xs="12"><MudTextField T="string" Label="Примечание" Disabled="InputLocked" Value="row.Note" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Note=x}))" /></MudItem>
+                @foreach(var report in _refreshing ? Array.Empty<StoreReport>() : _reports)
                 {
                     <MudItem xs="12" md="6">
-                        <ClayCheckbox State="@_selected.Contains(report.Id)" Label="@report.Name" StateChanged="@(x=>SelectReport(report.Id,x==true))" />
+                        <ClayCheckbox State="@_selected.Contains(report.Id)" Label="@report.Name" Disabled="@(InputLocked || _conflictingDraft!=null)" StateChanged="@(x=>SelectReport(report,x==true))" />
                         @if(row.Id>0 && report.Included)
                         {
                             <MudLink Href="@($"StoreOrder?id={report.Id}&selected={row.Id}")" Target="_blank">План отчёта</MudLink>
@@ -78,6 +83,7 @@
                 }
             </MudGrid>
             </MudForm>
+            </fieldset>
         }
     </ChildContent>
 </ClayEntityForm>
@@ -95,6 +101,7 @@
     private bool Dirty=>_card!=_initial || ReportsDirty;
     private void Change(StoreCard value)
     {
+        if(InputLocked) return;
         _edit++;
         if(_card?.Manager!=value.Manager || _card?.Keeper!=value.Keeper)
             value=value with{Agreement=null};
@@ -107,7 +114,7 @@
     }
     private async Task AgreementChanged(StoreOption? item)
     {
-        if(_card==null || !StoreRules.Contract(_card)) return;
+        if(InputLocked || _card==null || !StoreRules.Contract(_card)) return;
         Change(_card with{Agreement=item?.Id});
         var edit=_edit;
         var version=_version;
@@ -115,7 +122,7 @@
         try
         {
             var roles=await StoreAgreement.ReadAsync(docs,item.Id,default);
-            if(edit==_edit && version==_version && _card!=null)
+            if(!InputLocked && edit==_edit && version==_version && _card!=null)
             {
                 var filled=roles.Fill(_card);
                 if(filled!=_card)
@@ -132,12 +139,14 @@
     }
     private Task SetType(StoreOption? item)
     {
+        if(InputLocked) return Task.CompletedTask;
         _root=item?.Root;
         return ChangeContext(StoreRules.Transition(_card!,item?.Id,_root));
     }
 
     private Task ChangeContext(StoreCard value)
     {
+        if(InputLocked) return Task.CompletedTask;
         Change(value);
         return RefreshReports(_card!);
     }
@@ -149,20 +158,30 @@
         var request=++_reportVersion;
         var version=_version;
         _refreshing=true;
-        var previous=_reports.ToDictionary(x=>x.Id,x=>_selected.Contains(x.Id));
-        _reports=[];
-        _selected=[];
+        // До завершения последнего чтения сохраняем исходный снимок, в том числе при A → B → C.
+        var edits=_reports.Where(x=>x.Included!=_selected.Contains(x.Id)).ToDictionary(x=>x.Id,x=>x.Included);
         try
         {
-            if(row.Resource is not >0) return;
+            if(row.Resource is not >0)
+            {
+                _reports=[];
+                _selected=[];
+                return;
+            }
             var reports=await StoreWrite.ReportsAsync(Persons,row,default);
             if(version!=_version || request!=_reportVersion) return;
-            _reports=reports;
-            _selected=reports.Where(x=>previous.GetValueOrDefault(x.Id,x.Included)).Select(x=>x.Id).ToHashSet();
+            // У правки остаётся прежняя база для сравнения в транзакции. Остальные строки целиком свежие.
+            _reports=reports.Select(x=>edits.TryGetValue(x.Id,out var original)?x with{Included=original}:x).ToArray();
+            _selected=_reports.Where(x=>edits.ContainsKey(x.Id)?!x.Included:x.Included).Select(x=>x.Id).ToHashSet();
         }
         catch(Microsoft.Data.SqlClient.SqlException)
         {
-            if(version==_version && request==_reportVersion) _error="Нет данных об участии. Связи не будут изменены.";
+            if(version==_version && request==_reportVersion)
+            {
+                _reports=[];
+                _selected=[];
+                _error="Нет данных об участии. Связи не будут изменены.";
+            }
         }
         finally {if(request==_reportVersion)_refreshing=false;}
     }
@@ -194,6 +213,7 @@
             if(card.Id==0 && card.Type is 1 or 8 && card.Resource==null) card=card with{Resource=_root};
             var reports=await StoreWrite.ReportsAsync(Persons,card,default);
             if(version!=_version) return;
+            _conflictingDraft=null;
             _return=delivery;
             _unknown=_cancel=_done=false;
             _reports=reports;

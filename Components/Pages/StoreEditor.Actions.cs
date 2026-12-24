@@ -12,16 +12,20 @@ public partial class StoreEditor
     private StoreReport[] _reports=[];
     private HashSet<int> _selected=[];
     private bool _saving,_unknown,_cancel,_done;
+    private bool _sending;
+    private bool InputLocked=>_sending || _done;
     private StoreDelivery? _return;
     private ClayDraftRegistration? _draft;
     private Task _draftWrite=Task.CompletedTask;
-    private sealed record Snapshot(StoreCard Card,int[] Reports);
-    private bool Writable=>!_refreshing && Services.GetService<IStoreWriteAccess>()!=null && !_unknown && !_done;
+    private sealed record Snapshot(StoreCard Card,int[] Reports,StoreCard? Original=null,int[]? Visible=null,int[]? Included=null);
+    private Snapshot? _conflictingDraft;
+    private bool Writable=>_conflictingDraft==null && !_refreshing && Services.GetService<IStoreWriteAccess>()!=null && !_unknown && !_done;
     private bool ReportsDirty=>!_selected.SetEquals(_reports.Where(x=>x.Included).Select(x=>x.Id));
 
-    private void SelectReport(int id,bool on)
+    private void SelectReport(StoreReport report,bool on)
     {
-        if(on) _selected.Add(id);else _selected.Remove(id);
+        if(InputLocked || _conflictingDraft!=null || _refreshing || !_reports.Any(x=>ReferenceEquals(x,report))) return;
+        if(on) _selected.Add(report.Id);else _selected.Remove(report.Id);
         _edit++;
     }
 
@@ -36,8 +40,16 @@ public partial class StoreEditor
         if(restore && edit==_edit && registration.Restore is {HasDraft:true,TypedState:{Length:>0} text} &&
             JsonSerializer.Deserialize<Snapshot>(text) is {} draft && draft.Card.Id==_card.Id)
         {
+            // Черновик без версии (в том числе старой схемы) не даёт разрешения на запись поверх новой базы.
             _card=draft.Card;
-            _selected=draft.Reports.Intersect(_reports.Select(x=>x.Id)).ToHashSet();
+            if(draft.Original!=_initial || draft.Visible==null || draft.Included==null ||
+                !draft.Visible.ToHashSet().SetEquals(_reports.Select(x=>x.Id)) ||
+                !draft.Included.ToHashSet().SetEquals(_selected))
+            {
+                _conflictingDraft=draft;
+                return;
+            }
+            _selected=draft.Reports.Intersect(draft.Visible).ToHashSet();
         }
     }
 
@@ -61,13 +73,17 @@ public partial class StoreEditor
         if(_card==null || _draft==null || _draftEdit==_edit || _done || _saving) return;
         _draftEdit=_edit;
         var owner=_draft;
-        var state=JsonSerializer.Serialize(new Snapshot(_card,_selected.ToArray()));
+        // Даже после правок в конфликтующем окне не подменяем старую базу свежей.
+        var snapshot=_conflictingDraft is {} conflict ? conflict with{Card=_card} :
+            new Snapshot(_card,_selected.ToArray(),_initial,_reports.Select(x=>x.Id).ToArray(),
+                _reports.Where(x=>x.Included).Select(x=>x.Id).ToArray());
+        var state=Dirty || _conflictingDraft!=null ? JsonSerializer.Serialize(snapshot) : "";
         async Task Persist(Task previous)
         {
             await previous;
             if(owner!=_draft) return;
             // Discard завершает регистрацию. При сбросе оставляем редактор действующим.
-            await owner.SaveTypedAsync(Dirty?state:"");
+            await owner.SaveTypedAsync(state);
         }
         _draftWrite=Persist(_draftWrite);
         await _draftWrite;
@@ -100,6 +116,7 @@ public partial class StoreEditor
             _root=type?.Root;
             _reports=reports;
             _selected=reports.Where(x=>x.Included).Select(x=>x.Id).ToHashSet();
+            _conflictingDraft=null;
             _card=_initial=fresh;
             _edit++;
             _cancel=false;
@@ -111,10 +128,11 @@ public partial class StoreEditor
 
     private async Task SaveAsync(bool close,bool export=false)
     {
-        if(_saving || _refreshing || _done || _unknown || _card==null || _initial==null || export && _card.Id==0) return;
+        if(_conflictingDraft!=null || _saving || _refreshing || _done || _unknown || _card==null || _initial==null || export && _card.Id==0) return;
         var version=_version;
         var edit=_edit;
         var input=_card;
+        var reports=_reports;
         var selected=_selected.ToArray();
         _saving=true;
         _error=null;
@@ -144,11 +162,13 @@ public partial class StoreEditor
                         throw new FormatException("Участники договора изменились.");
                     if(version!=_version || edit!=_edit) return;
                 }
-                var saved=await StoreWrite.SaveAsync(Persons,access,actor,_initial,input,_reports,
-                    _reports.Length==0?null:selected,default);
+                var saved=await StoreWrite.SaveAsync(Persons,access,actor,_initial,input,reports,
+                    reports.Length==0?null:selected,default);
                 if(version!=_version) return;
                 _initial=saved;
-                _reports=_reports.Select(x=>x with{Included=selected.Contains(x.Id)}).ToArray();
+                // Обновление панели могло завершиться во время Apply. Подтверждаем только отправленную разницу.
+                var accepted=reports.Where(x=>x.Included!=selected.Contains(x.Id)).ToDictionary(x=>x.Id,x=>!x.Included);
+                _reports=_reports.Select(x=>accepted.TryGetValue(x.Id,out var included)?x with{Included=included}:x).ToArray();
                 _card=edit==_edit?saved:_card with{Id=saved.Id,Editor=saved.Editor,Stamp=saved.Stamp};
                 if(input.Id==0)
                 {
@@ -177,7 +197,12 @@ public partial class StoreEditor
             }
             if(close)
             {
-                if(_return?.Selection==true && !await _return.SendAsync(_card.Id,_card.Caption,true))
+                // Apply остаётся редактируемым. До окончательного ACK блокируем DOM и уже отправленные события.
+                _sending=true;
+                StateHasChanged();
+                var delivered=_return?.Selection!=true || await _return.SendAsync(_card.Id,_card.Caption,true);
+                if(version!=_version || edit!=_edit) return;
+                if(!delivered)
                 {
                     _error="Склад сохранён. Получатель не подтвердил возврат. Повторите только возврат.";
                     return;
@@ -189,7 +214,8 @@ public partial class StoreEditor
         }
         catch(StoreCommitUnknownException ex){_unknown=true;_error=ex.Message;}
         catch(FormatException ex){_error=ex.Message;}
+        catch(InvalidOperationException){_error="Не удалось выполнить команду. Проверьте, не изменились ли данные или права.";}
         catch(Exception){_error="Не удалось выполнить команду. Проверьте доступ и состояние записи.";}
-        finally {_saving=false;}
+        finally {_sending=false;_saving=false;}
     }
 }
