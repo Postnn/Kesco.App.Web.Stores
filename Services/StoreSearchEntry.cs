@@ -66,13 +66,16 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
 
     /// <summary>Вход формы с каталогом проверенных условий.</summary>
     public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved, DateOnly today,
-        StoreQueryCatalog? catalog)
+        StoreQueryCatalog? catalog) => Parse(address,saved,today,catalog,null);
+
+    internal static StoreSearchEntry Parse(Uri address,IReadOnlyDictionary<string,string>? saved,DateOnly today,
+        StoreQueryCatalog? catalog,StoreDelivery? delivery)
     {
         var query = QueryHelpers.ParseQuery(address.Query);
         var parameters = new StoreParameters(address);
         CheckTextConflict(parameters);
         var client = parameters.ClientId;
-        if (StoreReturnOptions.Parse(parameters).RequiresReceiver)
+        if (StoreReturnOptions.Parse(parameters).RequiresReceiver && delivery?.Selection!=true)
             throw new FormatException("Режим выбора склада пока недоступен.");
         var lists = new[] { "StoreExcept", "_StoreExcept", "StoreSrchExceptions", "_StoreSrchExceptions" }
             .Select(parameters.Read).Where(x => !string.IsNullOrEmpty(x)).ToArray();

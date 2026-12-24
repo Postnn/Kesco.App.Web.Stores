@@ -40,6 +40,7 @@ builder.Services.AddScoped<Kesco.App.Web.Stores.Services.StoreUserContext>();
 builder.Services.AddClayEntityPresence();
 builder.Services.AddScoped<ClayDbReconnectService>();
 builder.Services.AddScoped<ClayFormWindowService>();
+builder.Services.AddTransient<Kesco.App.Web.Stores.Services.StoreDelivery>();
 builder.Services.AddScoped<ClaySelectAdvancedSearchService>();
 builder.Services.AddSingleton<ClayDialogRegistry>();
 builder.Services.AddClayTree(builder.Configuration);

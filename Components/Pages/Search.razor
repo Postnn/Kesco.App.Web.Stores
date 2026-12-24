@@ -40,6 +40,10 @@
                     </div>
                 </div>
                 <div class="store-actions" aria-label="Условия поиска">
+                    @if (_delivery!=null)
+                    {
+                        <MudButton Class="store-add" OnClick="@(()=>CardAsync(null))">Создать</MudButton>
+                    }
                     <ClayButton Class="store-expand" Icon="@Icons.Material.Filled.FilterAlt" Text="@(_expanded ? "Свернуть условия" : "Условия поиска")" OnClick="ToggleFilters" />
                     <MudText Typo="Typo.body2">Условия (@_editor.Fields.Count(x=>x.Applied))</MudText>
                     <ClayButton Class="store-clear" Icon="@Icons.Material.Filled.ClearAll" Text="Очистить" OnClick="ClearFilters" />
@@ -222,6 +226,14 @@
                             <ClayColumn TEntity="StoreDirectoryRow" ColumnId="3" TextSelector="@(x=>x.Branch)" />
                             <ClayColumn TEntity="StoreDirectoryRow" ColumnId="4">
                                 <CellTemplate>
+                                    @if (_delivery!=null && context.Item.Id>0)
+                                    {
+                                        <MudButton Class="store-edit" Disabled="_loading" OnClick="@(()=>CardAsync(context.Item))">Изменить</MudButton>
+                                        @if (_delivery.Selection)
+                                        {
+                                            <MudButton Class="store-pick" Disabled="_loading" OnClick="@(()=>ChooseAsync(context.Item))">Выбрать</MudButton>
+                                        }
+                                    }
                                     <span data-store-id="@context.Item.Id" title="@($"Код {context.Item.Id} — {context.Item.Name}")">@context.Item.Name</span>
                                 </CellTemplate>
                             </ClayColumn>
@@ -346,7 +358,9 @@
                 && !route.Equals("Search.aspx",StringComparison.OrdinalIgnoreCase)) return;
             var parameters = new StoreParameters(address);
             StoreSearchEntry.CheckTextConflict(parameters);
-            if (StoreReturnOptions.Parse(parameters).RequiresReceiver)
+            _delivery=Services.GetService<StoreDelivery>();
+            _delivery?.Bind(address);
+            if (_delivery==null && StoreReturnOptions.Parse(parameters).RequiresReceiver)
                 throw new FormatException("Режим выбора склада пока недоступен.");
             await _saving;
             if (revision != _revision) return;
@@ -354,13 +368,13 @@
             if (revision != _revision) return;
             var settings = Session.Preferences();
             if (StoreSearchEntry.UsesPreferences(address))
-                await settings.OpenAsync(new(actor.Id, parameters.ClientId, false));
+                await settings.OpenAsync(new(actor.Id, parameters.ClientId, _delivery?.Selection==true));
             if (revision != _revision) return;
             await Session.RequireAsync();
             if (revision != _revision || Session.CurrentUser != actor) return;
             _catalog = Session.Catalog(QueryRules);
-            _entry = StoreSearchEntry.Parse(address,settings.Values,opened,_catalog);
-            _preferences = _entry.Conditions.Any(x => x.Value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested)
+            _entry = StoreSearchEntry.Parse(address,settings.Values,opened,_catalog,_delivery);
+            _preferences = _delivery?.Selection==true || _entry.Conditions.Any(x => x.Value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested)
                 ? null : settings;
             ResetEditor(opened);
             _localClear = false;
