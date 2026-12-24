@@ -39,6 +39,14 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
     /// <summary>Посторонние параметры игнорируются. CLID задаёт только контекст настроек.</summary>
     public static StoreSearchEntry Parse(Uri address) => Parse(address,null);
 
+    internal static void CheckTextConflict(StoreParameters parameters)
+    {
+        var old = parameters.ResolveRequest("Search");
+        var modern = parameters.ResolveRequest("StoreSrchText");
+        if (old.Fixed && modern.Fixed && old.Text != modern.Text)
+            throw new FormatException("Смешаны несовместимые параметры Search и StoreSrchText.");
+    }
+
     /// <summary>Вход обычного каталога с настройками выбранного CLID.</summary>
     public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved) =>
         Parse(address,saved,DateOnly.FromDateTime(DateTime.Today));
@@ -48,6 +56,7 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
     {
         var query = QueryHelpers.ParseQuery(address.Query);
         var parameters = new StoreParameters(address);
+        CheckTextConflict(parameters);
         var client = parameters.ClientId;
         if (StoreReturnOptions.Parse(parameters).RequiresReceiver)
             throw new FormatException("Режим выбора склада пока недоступен.");
@@ -76,9 +85,6 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
         }
         var typeValue = parameters.ResolveRequest("StoreType").Text;
         var types = kind.HasValue ? [] : ParseTypes(typeValue ?? "");
-        if (parameters.ResolveRequest("StoreManager").Origin != StoreOrigin.Default &&
-            parameters.ResolveRequest("StoreSrchExceptions").Origin != StoreOrigin.Default)
-            throw StoreConditions.Conflict();
         var preferences = UsesPreferences(address) ? saved : null;
         return new StoreConditions(parameters,preferences,today).Apply(new(text,client,excluded,kind,types));
     }

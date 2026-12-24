@@ -45,9 +45,17 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
         var value = Get(key);
         if (Legacy.TryGetValue(suffix,out var old) && p.ResolveRequest(old).Origin != StoreOrigin.Default)
         {
-            if (value.Origin != StoreOrigin.Default || mode.Origin != StoreOrigin.Default) throw Conflict();
-            key = old;
-            value = p.ResolveRequest(old);
+            var legacy = p.ResolveRequest(old);
+            if (suffix != "Text" && (value.Origin != StoreOrigin.Default || mode.Origin != StoreOrigin.Default))
+                throw Conflict();
+            // Приоритет у прямого текста. Конфликт двух прямых значений проверен до SQL.
+            if (!value.Fixed || legacy.Fixed)
+            {
+                if (legacy.Origin == StoreOrigin.Suggested && value.Origin == StoreOrigin.Suggested &&
+                    legacy.Text != value.Text) throw Conflict();
+                key = old;
+                value = legacy;
+            }
         }
         // Прямое ограничение не наследует исключение или проверку наличия из профиля.
         if (value.Fixed && mode.Origin is StoreOrigin.Saved or StoreOrigin.Suggested)
@@ -94,7 +102,11 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
         if (p.ResolveRequest("StoreActual").Text is {} actual)
         {
             if (active) throw Conflict();
-            if (actual is "0" or "1") return new(actual=="1" ? 0 : 1,today);
+            if (actual is "0" or "1")
+            {
+                Conditions.Add(new("StoreSrchValid",new(today.ToString("dd.MM.yyyy",CultureInfo.InvariantCulture),StoreOrigin.Default),false,true));
+                return new(actual=="1" ? 0 : 1,today);
+            }
             if (actual.Length != 8) throw new FormatException("Ожидается дата yyyyMMdd.");
             value = actual;
         }

@@ -171,6 +171,7 @@
             if (route.Length != 0 && !route.Equals("Search",StringComparison.OrdinalIgnoreCase)
                 && !route.Equals("Search.aspx",StringComparison.OrdinalIgnoreCase)) return;
             var parameters = new StoreParameters(address);
+            StoreSearchEntry.CheckTextConflict(parameters);
             if (StoreReturnOptions.Parse(parameters).RequiresReceiver)
                 throw new FormatException("Режим выбора склада пока недоступен.");
             await _saving;
@@ -328,7 +329,7 @@
     {
         await previous;
         if (_revision != revision || settings != _preferences) return;
-        const string warning = "Текст очищен только в этом окне. При удалении последней галочки восстановятся общие условия.";
+        const string warning = "Текст очищен только в этом окне. При следующем открытии снова применятся сохранённые настройки.";
         if (_localClear && condition == null) _issue = warning;
         if (_acceptedText != condition)
         {
