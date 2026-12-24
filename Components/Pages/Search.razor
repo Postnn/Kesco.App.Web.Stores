@@ -522,6 +522,16 @@
         if (_revision != revision || settings != _preferences) return;
         const string warning = "Текст очищен только в этом окне. При следующем открытии снова применятся сохранённые настройки.";
         if (_localClear && condition == null) _issue = warning;
+        // Снимок значений до первого await записи. Каждый промежуточный профиль должен открываться.
+        var writes=new List<(string Key,string Value)>();
+        void QueueField(StoreCriterion field)
+        {
+            var mode=(field.Parameter+"Mode",field.Mode.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            // При переходе к проверке наличия старый список можно удалить только после смены режима.
+            if(!field.NeedsValue) writes.Add(mode);
+            writes.Add((field.Parameter,field.Raw));
+            if(field.NeedsValue && field.Key!="Query") writes.Add(mode);
+        }
         var changes=_editor.Fields.Where(x=>x.Dirty && !x.Locked && x.Key!="Text").ToArray();
         if (_acceptedText != condition || changes.Length!=0)
         {
@@ -532,32 +542,31 @@
             if (_localClear) _issue=warning;
             else
             {
-                var checkedFields=string.Join(",",flags);
-                // Сначала снять выключенные флаги, чтобы удаление ключа не активировало общий default.
-                if (condition==null || changes.Any(x=>!x.Applied)) settings.Edit("StoreSrchChecked",checkedFields);
-                if(_acceptedText!=condition)
+                foreach(var field in changes.Where(x=>x.Applied)) QueueField(field);
+                if(_acceptedText!=condition && condition!=null)
                 {
-                    settings.Edit("StoreSrchText",text);
-                    if(condition!=null && (condition.Mode!=11 || settings.Values.ContainsKey("StoreSrchTextMode")))
-                        settings.Edit("StoreSrchTextMode",condition.Mode.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    writes.Add(("StoreSrchText",text));
+                    if(condition.Mode!=11 || settings.Values.ContainsKey("StoreSrchTextMode"))
+                        writes.Add(("StoreSrchTextMode",condition.Mode.ToString(System.Globalization.CultureInfo.InvariantCulture)));
                 }
-                foreach(var field in changes)
-                {
-                    settings.Edit(field.Parameter,field.Raw);
-                    if(field.Key!="Query")
-                        settings.Edit(field.Parameter+"Mode",field.Mode.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                }
-                settings.Edit("StoreSrchChecked",checkedFields);
+                writes.Add(("StoreSrchChecked",string.Join(",",flags)));
+                if(_acceptedText!=null && condition==null) writes.Add(("StoreSrchText",""));
+                foreach(var field in changes.Where(x=>!x.Applied)) QueueField(field);
             }
         }
-        if(_editor.SortEdited) settings.Edit("StoreSrchSort",_editor.Sort);
+        if(_editor.SortEdited) writes.Add(("StoreSrchSort",_editor.Sort));
         if(_editor.VisibilityEdited)
-            settings.Edit("StoreSrchFields",string.Join(",",_editor.Fields.Where(x=>x.Visible).Select(x=>x.Flag)));
-        if (_acceptedSize != size) settings.Edit("StoreSrchResults",size.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            writes.Add(("StoreSrchFields",string.Join(",",_editor.Fields.Where(x=>x.Visible).Select(x=>x.Flag))));
+        if (_acceptedSize != size) writes.Add(("StoreSrchResults",size.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         try
         {
             _changingFilter = _acceptedText?.Mode != condition?.Mode || _acceptedSize != size || changes.Length!=0;
-            await settings.PageCloseAsync();
+            foreach(var (key,value) in writes)
+            {
+                if(settings!=_preferences || _disposed) return;
+                settings.Edit(key,value);
+                await settings.PageCloseAsync();
+            }
             if (settings != _preferences) return;
             _acceptedText = condition;
             _acceptedSize = size;
