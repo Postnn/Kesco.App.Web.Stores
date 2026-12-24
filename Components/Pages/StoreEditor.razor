@@ -38,7 +38,7 @@
                 <MudButton OnClick="ResetAsync" Disabled="_unknown">Сбросить</MudButton>
                 <MudButton OnClick="@(()=>_cancel=false)">Продолжить</MudButton>
             }
-            <fieldset disabled="@InputLocked" inert="@InputLocked" style="border:0;padding:0;margin:0;min-width:0">
+            <fieldset disabled="@InputLocked" inert="@InputLocked" class="store-editor-fields">
             <MudForm @ref="_fields" Disabled="InputLocked">
             <MudGrid @key="_version" Spacing="2">
                 <MudItem xs="12" md="6"><StoreField Label="Тип склада" Scope="@(new(StoreCatalog.Type,[],[],GroupId:_group))" Value="row.Type" Changed="SetType" /></MudItem>
