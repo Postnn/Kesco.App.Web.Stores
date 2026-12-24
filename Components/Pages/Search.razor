@@ -26,6 +26,11 @@
             }
             @if (_ready)
             {
+                @if (_catalogIssue!=null && (_expanded || _editor["Query"].Applied))
+                {
+                    <MudText Typo="Typo.body2">@_catalogIssue</MudText>
+                    <ClayButton Class="store-retry" Icon="@Icons.Material.Filled.Refresh" Text="Повторить загрузку условий" OnClick="LoadChoicesAsync" />
+                }
                 <div class="clay-search-controls">
                     <div class="clay-search-entry">
                         <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchAsync" Disabled="_loading" />
@@ -91,11 +96,6 @@
                                         else if (_catalogLoading)
                                         {
                                             <MudProgressLinear Indeterminate="true" aria-label="Загрузка условий" />
-                                        }
-                                        else if (_catalogIssue!=null)
-                                        {
-                                            <MudText Typo="Typo.body2">@_catalogIssue</MudText>
-                                            <ClayButton Icon="@Icons.Material.Filled.Refresh" Text="Повторить загрузку условий" OnClick="LoadChoicesAsync" />
                                         }
                                         else
                                         {

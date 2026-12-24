@@ -128,6 +128,15 @@ public partial class Search
     {
         if(_catalog==null || !_ready || _catalogLoading) return;
         var editor=_editor;
+        var revision=_revision;
+        var query=editor["Query"];
+        void Reject(string reason)
+        {
+            if(editor!=_editor || !_ready || _disposed) return;
+            _catalogIssue=reason;
+            // Более новый поиск сам проверяет свой набор на сервере.
+            if(revision==_revision && query.Applied) InvalidateResult();
+        }
         _catalogLoading=true;
         _catalogIssue=null;
         _choices=[];
@@ -137,17 +146,18 @@ public partial class Search
             var items=await _catalog.ChoicesAsync(actor,default);
             if(editor!=_editor || !_ready || _disposed) return;
             _choices=items;
-            var query=editor["Query"];
             for(var i=0;i<query.Selected.Count;i++)
             {
                 var id=query.Selected[i].Id;
                 query.Selected[i]=new(){ Id=id, Name=items.FirstOrDefault(x=>x.Id==id)?.Caption??"#"+id };
             }
-            if(items.Length==0) _catalogIssue="Нет доступных дополнительных условий.";
+            if(query.Applied && query.Selected.Any(x=>!items.Any(item=>item.Id==x.Id)))
+                Reject("Выбранное дополнительное условие недоступно.");
+            else if(items.Length==0) _catalogIssue="Нет доступных дополнительных условий.";
         }
         catch(SqlException)
         {
-            if(editor==_editor) _catalogIssue="Не удалось загрузить дополнительные условия.";
+            Reject("Не удалось загрузить дополнительные условия.");
         }
         catch(UnauthorizedAccessException) { if(editor==_editor) StopForIdentity(); }
         finally { if(editor==_editor) _catalogLoading=false; }

@@ -132,7 +132,9 @@ internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<str
     {
         _checked = (Get("StoreSrchChecked").Text ?? "").Split([' ',','],StringSplitOptions.RemoveEmptyEntries);
         var query = p.ResolveRequest("StoreSrchQuery");
-        if (query.Origin==StoreOrigin.Default) query=Get("StoreSrchQuery");
+        // Пустой прямой Query остаётся обязательным и отклоняется ниже.
+        if (query.Origin!=StoreOrigin.Direct)
+            query=p.Resolve("StoreSrchQuery",saved?.GetValueOrDefault("StoreSrchQuery"));
         var applied=query.Origin is StoreOrigin.Direct or StoreOrigin.Suggested || _checked.Contains("Query",StringComparer.OrdinalIgnoreCase);
         int[]? additional=applied?StoreParameters.Codes("StoreSrchQuery",query.Text):null;
         if (additional is {Length:0}) throw new FormatException("Не выбрано дополнительное условие склада.");
