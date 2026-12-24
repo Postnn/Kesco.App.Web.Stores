@@ -40,6 +40,14 @@
                 {
                     @LimitList("Коды типов складов", _entry.Types)
                 }
+                @foreach (var item in _entry.Conditions.Where(x => x.Applied && !x.Editable &&
+                    x.Key is not ("StoreKindType" or "StoreType") && !x.Key.Contains("Except") && x.Value.Text != null))
+                {
+                    <details>
+                        <summary>@Label(item.Key) (@Origin(item.Value.Origin))</summary>
+                        <div style="max-block-size: min(8rem, 15dvh); overflow: auto" tabindex="0">@item.Value.Text</div>
+                    </details>
+                }
                 @if (_loaded)
                 {
                     <ClayGrid TEntity="StoreDirectoryRow" Options="_grid" Items="_rows" PageNumber="_page"
@@ -97,6 +105,10 @@
         PageSize = 50, ShowTotalWhenPagerHidden = true, ShowToolbar = false, ShowAddButton = false, AllowSorting = false, EnableValueFilter = false,
         FillAvailableHeight = true, EmptyText = "Склады не найдены" };
     private CancellationTokenSource? _read;
+    private StorePreferenceSession? _preferences;
+    private Task _saving = Task.CompletedTask;
+    private string? _acceptedText;
+    private int _acceptedSize;
     private StoreDirectoryRow[] _rows = [];
     private string? _text, _issue;
     private StoreSearchEntry _entry = new("", 0, [], null, []);
@@ -115,11 +127,25 @@
         _issue = null;
         try
         {
-            var entry = StoreSearchEntry.Parse(new Uri(Navigation.Uri));
-            _text = entry.Search;
-            _entry = entry;
-            await Session.RequireAsync();
-            if (revision == _revision) _ready = true;
+            var address = new Uri(Navigation.Uri);
+            var parameters = new StoreParameters(address);
+            if (StoreReturnOptions.Parse(parameters).RequiresReceiver)
+                throw new FormatException("Режим выбора склада пока недоступен.");
+            var actor = await Session.RequireAsync();
+            if (revision != _revision) return;
+            await _saving;
+            if (revision != _revision) return;
+            var settings = Session.Preferences();
+            if (StoreSearchEntry.UsesPreferences(address))
+                await settings.OpenAsync(new(actor.Id, parameters.ClientId, false));
+            if (revision != _revision) return;
+            _entry = StoreSearchEntry.Parse(address,settings.Values);
+            _preferences = _entry.Conditions.Any(x => x.Value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested)
+                ? null : settings;
+            _acceptedText = _entry.Search;
+            _acceptedSize = _grid.PageSize = _entry.PageSize;
+            _text = _entry.Search;
+            _ready = true;
         }
         catch (Exception ex) when (ex is FormatException or UnauthorizedAccessException)
         {
@@ -128,6 +154,34 @@
         catch (SqlException) { /* DbManager заполняет ClayErrorBar. */ }
         finally { if (revision == _revision) _loading = false; }
     }
+
+    private static string Label(string key)
+    {
+        if (key.EndsWith("Mode", StringComparison.Ordinal)) return "Режим — " + Label(key[..^4]);
+        return key switch
+        {
+            "StoreActual" or "StoreSrchValid" => "Срок действия",
+            "StoreSrchText" or "StoreHowSearch" => "Общий поиск",
+            "StoreSrchManager" or "StoreManager" => "Распорядитель",
+            "StoreSrchKeeper" or "StoreKeeper" => "Хранитель",
+            "StoreSrchStorage" or "StoreResidence" => "Место хранения",
+            "StoreSrchRsrc" or "StoreResource" => "Ресурс",
+            "StoreSrchAgrmnt" or "StoreContract" => "Договор",
+            "StoreSrchDprt" => "Филиал", "StoreSrchDescr" => "Примечание",
+            "StoreSrchMngrDpt" => "Подразделение распорядителя",
+            "StoreSrchName" => "Название", "StoreNoName" => "Неизвестный номер",
+            "StoreSrchIban" => "IBAN", "StoreSrchStores" => "Коды складов",
+            "StoreSrchType" => "Типы складов", "StoreSrchSort" => "Сортировка",
+            "StoreSrchFields" => "Видимые поля", "StoreSrchChecked" => "Выбранные условия",
+            _ => "Размер страницы"
+        };
+    }
+
+    private static string Origin(StoreOrigin origin) => origin switch
+    {
+        StoreOrigin.Direct => "из адреса", StoreOrigin.Suggested => "подсказка",
+        StoreOrigin.Saved => "настройка", _ => "по умолчанию"
+    };
 
     private void ChangeText(string? value)
     {
@@ -142,7 +196,7 @@
     private Task KeyAsync(KeyboardEventArgs args) => args is { Key:"Enter", Repeat:false, AltKey:false, CtrlKey:false, ShiftKey:false, MetaKey:false }
         ? SearchAsync() : Task.CompletedTask;
     private Task SearchAsync() => _loading ? Task.CompletedTask : ReadAsync(1, _grid.PageSize);
-    private Task PageAsync(ClayDataQuery query) => ReadAsync(query.PageNumber, query.PageSize);
+    private Task PageAsync(ClayDataQuery query) => !_loaded ? Task.CompletedTask : ReadAsync(query.PageNumber, query.PageSize);
 
     private async Task ReadAsync(int page, int size)
     {
@@ -157,13 +211,14 @@
         try
         {
             // Смена размера в гриде может опередить завершение предыдущего чтения.
-            var rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token);
+            var filter = _entry.Filter with { Text = new(_entry.Filter.Text?.Mode ?? 11, _text ?? "") };
+            var rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
             if (revision != _revision) return;
             if (page > 1 && rows.Length == 0)
             {
                 // COUNT(*) OVER возвращается только вместе со строкой существующей страницы.
                 page = 1;
-                rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token);
+                rows = await StoreDirectoryRow.ReadAsync(Persons, Session.CurrentUser, _text ?? "", page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter);
                 if (revision != _revision) return;
             }
             _rows = rows;
@@ -171,6 +226,12 @@
             _grid.PageSize = size;
             _page = page;
             _loaded = true;
+            if (_preferences is {} preferences && (!_saving.IsCompleted || _acceptedText != _text || _acceptedSize != size))
+            {
+                var previous = _saving;
+                _saving = SavePreferencesAsync(previous,preferences,revision,size,_text ?? "");
+                await _saving;
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (SqlException) { if (revision == _revision) _loaded = false; }
@@ -182,6 +243,26 @@
         }
     }
 
+    // Сохраняем только принятые изменения обычного каталога. Закрытие окна не запускает повторную запись.
+    private async Task SavePreferencesAsync(Task previous, StorePreferenceSession settings, int revision, int size, string text)
+    {
+        await previous;
+        if (_revision != revision || settings != _preferences) return;
+        if (_acceptedText != text) settings.Edit("StoreSrchText",text);
+        if (_acceptedSize != size) settings.Edit("StoreSrchResults",size.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        try
+        {
+            await settings.PageCloseAsync();
+            if (settings != _preferences) return;
+            _acceptedText = text;
+            _acceptedSize = size;
+        }
+        catch (SqlException)
+        {
+            if (settings == _preferences) _preferences = null;
+            // DbManager уже зарегистрировал ошибку. Не повторять запись с неизвестным результатом.
+        }
+    }
     /// <inheritdoc />
     public void Dispose()
     {

@@ -1,0 +1,129 @@
+using System.Globalization;
+using Clayzor.Lib.Entities.Stores;
+
+namespace Kesco.App.Web.Stores.Services;
+
+/// <summary>Применённое условие и его источник. Редактируется только общий текст текущей формы.</summary>
+public sealed record StoreCondition(string Key, StoreValue Value, bool Editable, bool Applied);
+
+internal sealed class StoreConditions(StoreParameters p, IReadOnlyDictionary<string,string>? saved)
+{
+    internal static readonly Dictionary<string,string> Fields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Text"]="Text", ["Stores"]="Store", ["Valid"]="Valid", ["Type"]="Type", ["Storage"]="Storage",
+        ["Name"]="Name", ["Iban"]="Iban", ["Keeper"]="Keeper", ["Manager"]="Manager",
+        ["MngrDpt"]="ManagerDepartment", ["Rsrc"]="Resource", ["Agrmnt"]="Agreement",
+        ["Dprt"]="Department", ["Descr"]="Description"
+    };
+    internal static readonly Dictionary<string,string> Legacy = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Manager"]="StoreManager", ["Keeper"]="StoreKeeper", ["Rsrc"]="StoreResource",
+        ["Agrmnt"]="StoreContract", ["Storage"]="StoreResidence", ["Text"]="Search"
+    };
+    internal List<StoreCondition> Conditions { get; } = [];
+    private readonly Dictionary<string,StoreValue> _values = new();
+    private string[] _checked = [];
+
+    private StoreValue Get(string key)
+    {
+        if (_values.TryGetValue(key,out var known)) return known;
+        var direct = p.ResolveRequest(key);
+        if (direct.Origin != StoreOrigin.Direct && saved != null && saved.TryGetValue(key,out var stored))
+            direct = new(stored,StoreOrigin.Saved);
+        return _values[key] = direct;
+    }
+
+    private (string Value,int Mode,bool Active) Read(string suffix, int fallback)
+    {
+        var key = "StoreSrch"+suffix;
+        var mode = Get(key+"Mode");
+        var value = Get(key);
+        if (Legacy.TryGetValue(suffix,out var old) && p.ResolveRequest(old).Origin != StoreOrigin.Default)
+        {
+            if (value.Origin != StoreOrigin.Default || mode.Origin != StoreOrigin.Default) throw Conflict();
+            key = old;
+            value = p.ResolveRequest(old);
+        }
+        var active = suffix == "Text" || value.Origin is StoreOrigin.Direct or StoreOrigin.Suggested ||
+            mode.Origin is StoreOrigin.Direct or StoreOrigin.Suggested || _checked.Contains(Fields[suffix],StringComparer.OrdinalIgnoreCase);
+        if (value.Origin != StoreOrigin.Default || mode.Origin != StoreOrigin.Default || active)
+            Conditions.Add(new(key,value,suffix=="Text",active));
+        if (mode.Origin != StoreOrigin.Default) Conditions.Add(new(key+"Mode",mode,false,active));
+        var n = !active || string.IsNullOrEmpty(mode.Text) ? fallback : StoreParameters.Code(key+"Mode",mode.Text,0);
+        return (value.Text ?? "",n,active);
+    }
+
+    internal static FormatException Conflict() => new("Смешаны несовместимые условия старого и нового поиска.");
+
+    private StoreList? List(string key)
+    {
+        var (value,mode,active) = Read(key,1);
+        if (!active) return null;
+        if (mode is <1 or >4 || mode <= 2 && value.Length == 0) throw new FormatException("Не задано условие " + key);
+        var ids = key == "Type" ? StoreSearchEntry.ParseTypes(value) : StoreParameters.Codes(key,value);
+        return new(mode,ids);
+    }
+
+    private StoreText? Text(string key)
+    {
+        var (value,mode,active) = Read(key,11);
+        if (!active) return null;
+        if (key == "Text" && p.ResolveRequest("StoreHowSearch").Text is {} how)
+        {
+            if (Get("StoreSrchTextMode").Origin != StoreOrigin.Default) throw Conflict();
+            mode = how == "0" ? 17 : 15;
+        }
+        if (mode == 10010 && key == "Name") mode = 10021;
+        if (mode is <11 or >24 && !(mode == 10021 && key == "Name") || value.Length > 255)
+            throw new FormatException("Недопустимый режим или длина текста.");
+        return new(mode,value);
+    }
+
+    private StoreValidity? Valid()
+    {
+        var (value,mode,active) = Read("Valid",0);
+        if (p.ResolveRequest("StoreActual").Text is {} actual)
+        {
+            if (active) throw Conflict();
+            if (actual is "0" or "1") return new(actual=="1" ? 0 : 1,DateOnly.FromDateTime(DateTime.Today));
+            if (actual.Length != 8) throw new FormatException("Ожидается дата yyyyMMdd.");
+            value = actual;
+        }
+        else if (!active) return null;
+        if (mode > 4) throw new FormatException("Недопустимый режим срока действия.");
+        if (mode == 4 || value == "") return new(mode,null);
+        if (!DateOnly.TryParseExact(value,["yyyyMMdd","dd.MM.yyyy"],CultureInfo.InvariantCulture,DateTimeStyles.None,out var date))
+            throw new FormatException("Недопустимая дата.");
+        return new(mode,date);
+    }
+
+    internal StoreSearchEntry Apply(StoreSearchEntry entry)
+    {
+        _checked = (Get("StoreSrchChecked").Text ?? "").Split([' ',','],StringSplitOptions.RemoveEmptyEntries);
+        if (_checked.Any(x => !Fields.Values.Contains(x,StringComparer.OrdinalIgnoreCase)) ||
+            !string.IsNullOrEmpty(Get("StoreSrchQuery").Text)) throw new FormatException("Дополнительное условие недоступно.");
+        if (Get("StoreSrchResults").Origin != StoreOrigin.Default && p.ResolveRequest("StoreSize").Origin != StoreOrigin.Default)
+            throw Conflict();
+        var sort = StorePreferenceSession.Sort(Get("StoreSrchSort").Text ?? "");
+        var size = p.ResolveRequest("StoreSize").Text ?? Get("StoreSrchResults").Text;
+        var limit = string.IsNullOrEmpty(size) ? 50 : StoreParameters.Code("StoreSize",size);
+        if (limit > 999) throw new FormatException("Размер страницы превышает 999.");
+        var name = Text("Name");
+        if (p.ResolveRequest("StoreNoName").Text is {} unknown)
+        {
+            if (unknown != "1" || name != null) throw Conflict();
+            name = new(10021,"");
+        }
+        var filter = new StoreFilter(Text("Text"),List("Stores"),Valid(),List("Type"),List("Storage"),
+            name,Text("Iban"),List("Keeper"),List("Manager"),List("MngrDpt"),List("Rsrc"),
+            List("Agrmnt"),Text("Dprt"),Text("Descr"),Sort:sort);
+        if (filter.Type != null && (entry.Kind.HasValue || entry.Types.Length > 0)) throw Conflict();
+        foreach (var key in new[]{"StoreActual","StoreNoName","StoreHowSearch","StoreKindType","StoreType","StoreSize",
+            "StoreExcept","_StoreExcept","StoreSrchExceptions","_StoreSrchExceptions","StoreSrchResults","StoreSrchSort","StoreSrchFields","StoreSrchChecked"})
+        {
+            var v = key.Contains("Except") ? new StoreValue(p.Read(key),key.StartsWith('_') ? StoreOrigin.Suggested : StoreOrigin.Direct) : Get(key);
+            if (v.Text != null) Conditions.Add(new(key,v,false,key != "StoreType" || !entry.Kind.HasValue));
+        }
+        return entry with { Filter=filter, Search=filter.Text?.Value ?? "", PageSize=limit, Conditions=Conditions.ToArray() };
+    }
+}

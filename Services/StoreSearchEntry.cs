@@ -1,3 +1,4 @@
+using Clayzor.Lib.Entities.Stores;
 using Microsoft.AspNetCore.WebUtilities;
 using System.Globalization;
 
@@ -6,37 +7,51 @@ namespace Kesco.App.Web.Stores.Services;
 /// <summary>Безопасное открытие общего поиска. Не исполняет запрос при неподдерживаемом ограничении.</summary>
 public sealed record StoreSearchEntry(string Search, int ClientId, int[] Excluded, int? Kind, int[] Types)
 {
+    /// <summary>Условия, проверенные при входе.</summary>
+    public StoreFilter Filter { get; init; } = new();
+
+    /// <summary>Начальный размер страницы.</summary>
+    public int PageSize { get; init; } = 50;
+
+    /// <summary>Происхождение параметров для описания ограничений.</summary>
+    public StoreCondition[] Conditions { get; init; } = [];
+
     private static readonly HashSet<string> DeferredKeys = new(StringComparer.OrdinalIgnoreCase)
     {
-        "StoreHowSearch", "StoreActual",
-        "StoreNoName", "StoreSize", "StoreResidence", "StoreResource",
-        "StoreKeeper", "StoreManager", "StoreContract",
-        "StoreValidFrom", "StoreValidTo", "StoreStorage", "StoreName",
-        "StoreIban", "StoreAccountUnknown", "StoreManagerDepartm", "StoreAgreement",
-        "StoreDepartment", "StoreDescription", "StoreSrchExceptions", "StoreSrchTextMode",
-        "StoreSrchText", "StoreSrchValidMode", "StoreSrchValidPeriod", "StoreSrchValidFrom",
-        "StoreSrchValidTo", "StoreSrchValid", "StoreSrchTypeMode", "StoreSrchType",
-        "StoreSrchStorageMode", "StoreSrchStorage", "StoreSrchNameMode", "StoreSrchName",
-        "StoreSrchIbanMode", "StoreSrchIban", "StoreSrchKeeperMode", "StoreSrchKeeper",
-        "StoreSrchManagerMode", "StoreSrchManager", "StoreSrchMngrDptMode", "StoreSrchMngrDpt",
-        "StoreSrchRsrcMode", "StoreSrchRsrc", "StoreSrchAgrmntMode", "StoreSrchAgrmnt",
-        "StoreSrchDprtMode", "StoreSrchDprt", "StoreSrchDescrMode", "StoreSrchDescr",
-        "StoreSrchQuery", "StoreSrchResults", "StoreSrchSort", "StoreSrchChecked",
-        "StoreSrchStores", "StoreSrchStoresMode", "StoreRprtType", "StoreRprtResults",
-        "id", "personId", "selected"
+        "StoreValidFrom","StoreValidTo","StoreStorage","StoreName","StoreIban","StoreAccountUnknown",
+        "StoreManagerDepartm","StoreAgreement","StoreDepartment","StoreDescription","StoreSrchValidPeriod",
+        "StoreSrchValidFrom","StoreSrchValidTo","StoreSrchQuery","StoreRprtType","StoreRprtResults","id","personId","selected"
     };
 
+    internal static int[] ParseTypes(string value)
+    {
+        if (value.Length == 0) return [];
+        var parts = value.Split(',');
+        if (parts.Length > 500) throw new FormatException("Слишком много типов складов.");
+        return parts.Select(x => x.Trim() == "-1" ? -1 : StoreParameters.Code("StoreType", x.Trim())).Distinct().ToArray();
+    }
+
+    /// <summary>При старом входе V4 не загружает условия из профиля.</summary>
+    public static bool UsesPreferences(Uri address) => !QueryHelpers.ParseQuery(address.Query).Keys
+        .Select(x => x.StartsWith('_') ? x[1..] : x)
+        .Any(x => StoreConditions.Legacy.Values.Concat(["StoreExcept","StoreKindType","StoreType","StoreActual",
+            "StoreNoName","StoreSize","StoreHowSearch"]).Contains(x,StringComparer.OrdinalIgnoreCase));
     /// <summary>Посторонние параметры игнорируются. CLID задаёт только контекст настроек.</summary>
-    public static StoreSearchEntry Parse(Uri address)
+    public static StoreSearchEntry Parse(Uri address) => Parse(address,null);
+
+    /// <summary>Вход обычного каталога с настройками выбранного CLID.</summary>
+    public static StoreSearchEntry Parse(Uri address, IReadOnlyDictionary<string,string>? saved)
     {
         var query = QueryHelpers.ParseQuery(address.Query);
         var parameters = new StoreParameters(address);
         var client = parameters.ClientId;
         if (StoreReturnOptions.Parse(parameters).RequiresReceiver)
             throw new FormatException("Режим выбора склада пока недоступен.");
-        var excluded = new[] { "StoreExcept", "_StoreExcept", "StoreSrchExceptions", "_StoreSrchExceptions" }
-            .SelectMany(key => StoreParameters.Codes(key, parameters.Read(key))).Distinct().ToArray();
-        if (excluded.Length > 500) throw new FormatException("Допустимо не более 500 исключений.");
+        var lists = new[] { "StoreExcept", "_StoreExcept", "StoreSrchExceptions", "_StoreSrchExceptions" }
+            .Select(parameters.Read).Where(x => !string.IsNullOrEmpty(x)).ToArray();
+        if (lists.Sum(x => 1 + x!.Count(c => c == ',')) > 500)
+            throw new FormatException("Допустимо не более 500 исключений.");
+        var excluded = lists.SelectMany(x => StoreParameters.Codes("StoreExcept", x)).Distinct().ToArray();
         foreach (var key in query.Keys)
         {
             var name = key.StartsWith('_') ? key[1..] : key;
@@ -56,13 +71,11 @@ public sealed record StoreSearchEntry(string Search, int ClientId, int[] Exclude
             kind = group;
         }
         var typeValue = parameters.ResolveRequest("StoreType").Text;
-        int[] types = [];
-        if (!kind.HasValue && !string.IsNullOrEmpty(typeValue))
-        {
-            var parts = typeValue.Split(',');
-            if (parts.Length > 500) throw new FormatException("Слишком много типов складов.");
-            types = parts.Select(x => x.Trim() == "-1" ? -1 : StoreParameters.Code("StoreType", x.Trim())).Distinct().ToArray();
-        }
-        return new(text, client, excluded, kind, types);
+        var types = kind.HasValue ? [] : ParseTypes(typeValue ?? "");
+        if (parameters.ResolveRequest("StoreManager").Origin != StoreOrigin.Default &&
+            parameters.ResolveRequest("StoreSrchExceptions").Origin != StoreOrigin.Default)
+            throw StoreConditions.Conflict();
+        var preferences = UsesPreferences(address) ? saved : null;
+        return new StoreConditions(parameters,preferences).Apply(new(text,client,excluded,kind,types));
     }
 }

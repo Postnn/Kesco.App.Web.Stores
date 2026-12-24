@@ -8,6 +8,10 @@ namespace Kesco.App.Web.Stores.Services;
 public sealed class StoreUserContext(AuthenticationStateProvider auth, [FromKeyedServices("DS_user")] DbManager users)
 {
     private Task<Employee?>? _loading;
+
+    /// <summary>Настройки окна на том же DS_user, где определён сотрудник.</summary>
+    public Clayzor.Lib.Entities.Stores.StorePreferenceSession Preferences() =>
+        new(new Clayzor.Lib.Entities.Stores.StorePreferences(users, CurrentUser ?? throw new UnauthorizedAccessException()));
     /// <summary>Сотрудник, полученный по Windows-идентичности текущей сессии.</summary>
     public Employee? CurrentUser { get; private set; }
 
