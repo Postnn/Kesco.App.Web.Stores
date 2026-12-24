@@ -201,7 +201,11 @@
                 _issue = ex.Message;
             }
         }
-        catch (SqlException) { /* DbManager заполняет ClayErrorBar. */ }
+        catch (SqlException)
+        {
+            // DbManager уже заполнил ClayErrorBar. Разрешить повторное открытие того же адреса.
+            if (revision == _revision) _address = null;
+        }
         finally { if (revision == _revision) _loading = false; }
     }
 
