@@ -1,0 +1,137 @@
+@page "/StorePerson"
+@page "/StorePerson.aspx"
+@using Clayzor.Lib.Entities.Stores
+@using Clayzor.Lib.DALC
+@using Clayzor.Lib.Web.Controls.Components.Form
+@using Clayzor.Lib.Web.Controls.Services
+@using Kesco.App.Web.Stores.Services
+@inject StoreUserContext Session
+@inject DbManager Persons
+@inject NavigationManager Nav
+@inject IConfiguration Config
+@inject ClayFormWindowService Windows
+@implements IDisposable
+
+<PageTitle>Реквизиты лица</PageTitle>
+<ClayEntityForm Loading="_loading">
+    <Toolbar>
+        <MudText Typo="Typo.h6">Реквизиты — @_form?.Text("isName")</MudText>
+        <MudButton Class="store-print" Disabled="@(_printing || _form==null)" OnClick="Print">Печать</MudButton>
+        <MudButton OnClick="@(()=>Edit(f=>f.Clear()))">Очистить</MudButton>
+        <MudButton OnClick="@(()=>Edit(f=>f.English=!f.English))">@(_form?.English==true?"Русский":"English")</MudButton>
+    </Toolbar>
+    <ChildContent>
+        @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
+        @if(_form is {} form && _data is {} data)
+        {
+            <MudGrid Spacing="2">
+                @foreach(var field in StorePrint.Fields)
+                {
+                    <MudItem xs="12" md="4">
+                        <ClayCheckbox State="form.Has(field)" Disabled="@(!form.Has(field) && string.IsNullOrWhiteSpace(form.Text(field)))"
+                            Label="@StorePrint.Labels[Array.IndexOf(StorePrint.Fields,field)]" StateChanged="@(x=>Edit(f=>f.Toggle(field,x==true)))" />
+                    </MudItem>
+                    <MudItem xs="12" md="8"><MudText>@form.Text(field)</MudText></MudItem>
+                }
+                @foreach(var kind in new[]{1,8,2})
+                {
+                    <MudItem xs="12" md="4">
+                        <ClayCheckbox State="@(form.Kind==kind)" Disabled="@(!form.Accounts(kind).Any())"
+                            Label="@(kind==1?"Расчётный счёт":kind==8?"Специальный счёт":"Валютный счёт")"
+                            StateChanged="@(x=>Edit(f=>f.Choose(x==true?kind:0)))" />
+                    </MudItem>
+                }
+                @if(data.Accounts.Length==0){<MudItem xs="12">Нет действующих счетов с доступными банковскими реквизитами.</MudItem>}
+                @if(form.Kind==2)
+                {
+                    <MudItem xs="12" md="4">
+                        <MudSelect T="int?" Label="Валюта" Variant="Variant.Outlined" Clearable="true" Value="form.Currency" ValueChanged="@(x=>Edit(f=>f.ChangeCurrency(x)))">
+                            @foreach(var value in form.Currencies){<MudSelectItem T="int?" Value="@((int?)value.Currency)">@value.CurrencyName</MudSelectItem>}
+                        </MudSelect>
+                    </MudItem>
+                }
+                @if(form.Kind!=0)
+                {
+                    <MudItem xs="12" md="8">
+                        <MudSelect T="int?" Label="Счёт" Variant="Variant.Outlined" Clearable="true" Value="form.Account" ValueChanged="@(x=>Edit(f=>f.Select(x)))">
+                            @foreach(var item in form.Candidates){<MudSelectItem T="int?" Value="@((int?)item.Id)">@item.Name @item.Iban</MudSelectItem>}
+                        </MudSelect>
+                        <MudText>@form.Candidates.SingleOrDefault(x=>x.Id==form.Account)?.Preview(form.English)</MudText>
+                    </MudItem>
+                }
+                <MudItem xs="12" md="4"><ClayCheckbox Label="Первая подпись" State="form.Sign" Disabled="@(data.Signers.Length==0)"
+                    StateChanged="@(x=>Edit(f=>f.Signature(x==true)))" /></MudItem>
+                @if(form.Sign)
+                {
+                    <MudItem xs="12" md="8">
+                        <MudSelect T="int?" Label="Подписант" Variant="Variant.Outlined" Value="form.Signer" ValueChanged="@(x=>Edit(f=>f.Signer=x))">
+                            @foreach(var person in data.Signers){<MudSelectItem T="int?" Value="@((int?)person.Id)">@person.Name</MudSelectItem>}
+                        </MudSelect>
+                        <MudText>@data.Signers.SingleOrDefault(x=>x.Id==form.Signer)?.Post</MudText>
+                    </MudItem>
+                }
+            </MudGrid>
+        }
+    </ChildContent>
+</ClayEntityForm>
+
+@code {
+    /// <summary>Идентификатор из досье.</summary>
+    [SupplyParameterFromQuery(Name="personId")] public string? PersonKey {get;set;}
+    private StoreRequisites? _data;
+    private StorePrint? _form;
+    private int _revision;
+    private bool _loading,_printing;
+    private string? _error,_address;
+
+    private void Edit(Action<StorePrint> change)
+    {
+        if(_form==null)return;
+        _revision++;
+        _error=null;
+        change(_form);
+    }
+    private async Task<StoreRequisites> Read(int id)=>await StoreRequisites.ReadAsync(Persons,await Session.RequireAsync(),
+        id,DateOnly.FromDateTime(DateTime.Today),default);
+
+    /// <inheritdoc/>
+    protected override async Task OnParametersSetAsync()
+    {
+        if(!RendererInfo.IsInteractive || Nav.Uri==_address)return;
+        _address=Nav.Uri;
+        var revision=++_revision;
+        _data=null;
+        _form=null;
+        _error=null;
+        _loading=true;
+        try
+        {
+            var data=await Read(StorePersonEntry.Parse(new Uri(_address)).PersonId);
+            if(revision!=_revision)return;
+            _data=data;
+            _form=new(data);
+        }
+        catch(Exception){if(revision==_revision)_error="Не удалось получить действующие реквизиты лица.";}
+        finally {if(revision==_revision)_loading=false;}
+    }
+    private async Task Print()
+    {
+        if(_printing || _form==null || _data==null)return;
+        var revision=_revision;
+        _printing=true;
+        try
+        {
+            _error=null;
+            var fresh=await Read(_data.Person.Id);
+            if(revision!=_revision)return;
+            var url=_form.Url(fresh,Config["URI_Report"],DateTime.Now);
+            if(!await Windows.OpenAsync(url,"store-requisites",default) && revision==_revision)
+                _error="Окно печати заблокировано.";
+        }
+        catch(FormatException ex){if(revision==_revision)_error=ex.Message;}
+        catch(Exception){if(revision==_revision)_error="Не удалось подтвердить реквизиты перед печатью.";}
+        finally {_printing=false;}
+    }
+    /// <inheritdoc/>
+    public void Dispose()=>_revision++;
+}
