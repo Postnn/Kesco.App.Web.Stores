@@ -228,10 +228,10 @@
                                 <CellTemplate>
                                     @if (_delivery!=null && context.Item.Id>0)
                                     {
-                                        <MudButton Class="store-edit" Disabled="_loading" OnClick="@(()=>CardAsync(context.Item))">Изменить</MudButton>
+                                        <MudIconButton Class="store-edit" Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Изменить склад" title="Изменить склад" Disabled="_loading" OnClick="@(()=>CardAsync(context.Item))" />
                                         @if (_delivery.Selection)
                                         {
-                                            <MudButton Class="store-pick" Disabled="_loading" OnClick="@(()=>ChooseAsync(context.Item))">Выбрать</MudButton>
+                                            <MudIconButton Class="store-pick" Icon="@Icons.Material.Filled.Check" Size="Size.Small" aria-label="Выбрать склад" title="Выбрать склад" Disabled="_loading" OnClick="@(()=>ChooseAsync(context.Item))" />
                                         }
                                     }
                                     <span data-store-id="@context.Item.Id" title="@($"Код {context.Item.Id} — {context.Item.Name}")">@context.Item.Name</span>
