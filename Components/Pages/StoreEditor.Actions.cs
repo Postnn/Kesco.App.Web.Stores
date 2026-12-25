@@ -93,6 +93,7 @@ public partial class StoreEditor
     {
         if(_saving || _done) return;
         _done=true;
+        _presence=null;
         await _draftWrite;
         if(_draft!=null) await _draft.DiscardAsync();
         await Services.GetRequiredService<IJSRuntime>().InvokeVoidAsync("storesWindow.close");
@@ -118,11 +119,19 @@ public partial class StoreEditor
             _selected=reports.Where(x=>x.Included).Select(x=>x.Id).ToHashSet();
             _conflictingDraft=null;
             _card=_initial=fresh;
+            BindPresence(fresh.Id,actor.Id);
             _edit++;
             _cancel=false;
             _error=null;
         }
-        catch(Exception){if(version==_version)_error="Не удалось перечитать склад. Изменения сохранены в форме.";}
+        catch(Exception)
+        {
+            if(version==_version)
+            {
+                _presence=null;
+                _error="Не удалось перечитать склад. Изменения сохранены в форме.";
+            }
+        }
         finally {_saving=false;}
     }
 
@@ -166,6 +175,7 @@ public partial class StoreEditor
                     reports.Length==0?null:selected,default);
                 if(version!=_version) return;
                 _initial=saved;
+                BindPresence(saved.Id,actor.Id);
                 // Обновление панели могло завершиться во время Apply. Подтверждаем только отправленную разницу.
                 var accepted=reports.Where(x=>x.Included!=selected.Contains(x.Id)).ToDictionary(x=>x.Id,x=>!x.Included);
                 _reports=_reports.Select(x=>accepted.TryGetValue(x.Id,out var included)?x with{Included=included}:x).ToArray();
@@ -208,6 +218,7 @@ public partial class StoreEditor
                     return;
                 }
                 _done=true;
+                _presence=null;
                 if(_draft!=null) await _draft.DiscardAsync();
                 if(_return?.Selection!=true) await Services.GetRequiredService<IJSRuntime>().InvokeVoidAsync("storesWindow.close");
             }

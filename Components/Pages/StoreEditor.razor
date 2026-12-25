@@ -3,6 +3,7 @@
 @using Clayzor.Lib.Entities.Stores
 @using Clayzor.Lib.DALC
 @using Clayzor.Lib.Web.Controls.Components.Form
+@using Clayzor.Lib.Web.Controls.Components.Presence
 @using Kesco.App.Web.Stores.Services
 @inject StoreUserContext Session
 @inject DbManager Persons
@@ -15,6 +16,8 @@
 @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
 <ClayEntityForm Loading="_loading" LoadingText="Загрузка склада…" Changed="@(_card is {Id:>0} c?new ClayChangeInfo(c.Editor,null,c.Stamp):null)">
     <Toolbar>
+        <ClayToolbar>
+        <ClayPresencePanel Target="_presence" />
         <MudText Typo="Typo.h6">@Title @(Dirty?"*":"")</MudText>
         @if(_card!=null)
         {
@@ -23,6 +26,7 @@
             <MudButton Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="@(()=>SaveAsync(false,true))">Экспорт в 1С</MudButton>
             <MudButton Disabled="_saving" OnClick="@(()=>_cancel=true)">Отмена</MudButton>
         }
+        </ClayToolbar>
     </Toolbar>
     <ChildContent>
         @if(_card is {} row)
@@ -196,6 +200,7 @@
         _reportVersion++;
         _refreshing=false;
         _registerUser=null;
+        _presence=null;
         _card=_initial=null;
         _error=null;
         try
@@ -219,6 +224,7 @@
             _reports=reports;
             _selected=reports.Where(x=>x.Included).Select(x=>x.Id).ToHashSet();
             _card=_initial=card;
+            BindPresence(card.Id,actor.Id);
             var previous=_draft;
             _draft=null;
             if(previous!=null) await previous.DisposeAsync();
