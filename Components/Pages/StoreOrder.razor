@@ -9,6 +9,8 @@
 @inject IServiceProvider Services
 @inject NavigationManager Nav
 @inject IJSRuntime JS
+@inject IConfiguration Config
+@inject Clayzor.Lib.Web.Controls.Services.ClayFormWindowService Windows
 @implements IDisposable
 
 <PageTitle>План отчёта по складам</PageTitle>
@@ -50,7 +52,7 @@
             <MudTextField T="string" Label="Исходный № или название, числовое в кавычках" Variant="Variant.Outlined" Immediate="true"
                 Disabled="Locked" @bind-Value="_target" OnKeyDown="@(e=>{if(e.Key=="Enter") Insert();})" />
             <MudButton Disabled="Locked" OnClick="Insert">Вставить после</MudButton>
-            <ClayGrid TEntity="StorePosition" Options="_options" Items="@plan.Rows.ToArray()" TotalCount="plan.Rows.Count">
+            <ClayGrid @key="plan" TEntity="StorePosition" Options="_options" Items="@plan.Rows.ToArray()" TotalCount="plan.Rows.Count">
                 <ColumnDefs>
                     <ClayColumnDef ColumnId="1" SqlName="Position" DisplayName="№ / исходный №" />
                     <ClayColumnDef ColumnId="2" SqlName="Name" DisplayName="Склад" />
@@ -74,7 +76,13 @@
                         </CellTemplate>
                     </ClayColumn>
                     <ClayColumn TEntity="StorePosition" ColumnId="3" TextSelector="@(x=>x.Kind+" / "+x.Resource)" />
-                    <ClayColumn TEntity="StorePosition" ColumnId="4" TextSelector="@(x=>x.Keeper+" / "+x.Manager)" />
+                    <ClayColumn TEntity="StorePosition" ColumnId="4">
+                        <CellTemplate>
+                            @Party(plan,context.Item,true)
+                            <span aria-hidden="true"> / </span>
+                            @Party(plan,context.Item,false)
+                        </CellTemplate>
+                    </ClayColumn>
                     <ClayColumn TEntity="StorePosition" ColumnId="5" TextSelector="@(x=>$"{x.Start:dd.MM.yyyy} — {x.End:dd.MM.yyyy}")" />
                 </Columns>
             </ClayGrid>
@@ -113,6 +121,48 @@
             if(report!=null) await Load(report.Value,entry.Selected);
         }
         catch(Exception){_error="Невозможно открыть отчёт.";}
+    }
+
+    private RenderFragment Party(StorePlan plan,StorePosition row,bool keeper) => @<span>
+        @{
+            var id=keeper?row.KeeperId:row.ManagerId;
+            var caption=keeper?row.Keeper:row.Manager;
+        }
+        @if(id is >0 && !string.IsNullOrWhiteSpace(caption) && Config["URI_person_form"] is {Length:>0})
+        {
+            <MudButton Class="@(keeper?"store-plan-keeper":"store-plan-manager")" Size="Size.Small"
+                aria-label="@((keeper?"Хранитель ":"Распорядитель ")+caption)" Disabled="Locked"
+                OnClick="@(()=>OpenParty(plan,row,keeper,id.Value))">@caption</MudButton>
+        }
+        else
+        {
+            <span>—</span>
+        }
+    </span>;
+
+    private async Task OpenParty(StorePlan plan,StorePosition row,bool keeper,int id)
+    {
+        var version=_version;
+        bool Current()=>version==_version && !Locked && _plan==plan && plan.Rows.Contains(row);
+        if(!Current() || Config["URI_person_form"] is not {Length:>0} address) return;
+        try
+        {
+            await Session.RequireAsync();
+            if(!Current()) return;
+            var fresh=await StorePlanData.ReadAsync(Persons,plan.Report,[],default);
+            var actual=fresh.Rows.SingleOrDefault(x=>x.Id==row.Id);
+            if(!Current()) return;
+            if((keeper?actual?.KeeperId:actual?.ManagerId)!=id)
+            {
+                _error="Лицо изменилось или больше недоступно.";
+                return;
+            }
+            var url=Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(address,"id",id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            url=Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(url,"clid",keeper?"15":"16");
+            if(!await Windows.OpenAsync(url,$"persons-dossier-{id}",default) && Current())
+                _error="Не удалось открыть карточку лица.";
+        }
+        catch(Exception){if(Current()) _error="Не удалось подтвердить доступ к лицу.";}
     }
 
     private void Select(StorePlan plan,int id,bool value)
