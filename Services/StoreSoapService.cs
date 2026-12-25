@@ -46,7 +46,6 @@ public sealed class StoreSoapService(IHttpContextAccessor accessor,[FromKeyedSer
         }
         catch(UnauthorizedAccessException){throw new FaultException("Доступ запрещён.");}
         catch(FormatException){throw new FaultException("Неверные параметры поиска.");}
-        catch(NotSupportedException){throw new FaultException("Условие storeactual не поддерживается до решения D5.");}
         catch(SqlException){throw new FaultException("Ошибка чтения справочника складов.");}
         catch(Exception) when(!http.RequestAborted.IsCancellationRequested)
         {
@@ -56,7 +55,8 @@ public sealed class StoreSoapService(IHttpContextAccessor accessor,[FromKeyedSer
 
     /// <inheritdoc/>
     public Task<int> Search(int id,string? searchText,string? searchParams)=>Execute(async (actor,token)=>
-        (await StoreSoapSearch.FindAsync(persons,actor,searchText,searchParams,token)).Length);
+        (await StoreSoapSearch.FindAsync(persons,actor,searchText,searchParams,
+            accessor.HttpContext!.RequestServices.GetService<TimeProvider>()??TimeProvider.System,token)).Length);
 
     private Task<T> Read<T>(int id,Func<StoreSoapRow?,T> project)=>Execute(async (actor,token)=>
         project(await StoreSoapRow.ReadAsync(persons,actor,id,token)));
