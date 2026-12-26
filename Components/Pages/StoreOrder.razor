@@ -56,7 +56,7 @@
                     <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>_confirm=true)">Исключить</MudButton>
                     <MudButton Disabled="Locked" OnClick="@(()=>Load(plan.Report,[]))">Сбросить</MudButton>
                 </div>
-                <div class="store-insert" role="group" aria-label="Вставка после строки">
+                <div class="store-insert" data-clay-enter-native role="group" aria-label="Вставка после строки">
                     <MudTextField T="string" InputId="store-target" Placeholder="№ или название" title="Исходный № или название, числовое в кавычках. 0 — в начало"
                         aria-label="Исходный номер или название" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true"
                         Disabled="@(Locked || plan.Selected.Count==0)" @bind-Value="_target" OnKeyDown="@(e=>{if(e.Key=="Enter") Insert();})" />
