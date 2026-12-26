@@ -13,14 +13,16 @@
 @inject Clayzor.Lib.Web.Controls.Services.ClayFormWindowService Windows
 @implements IDisposable
 
-<PageTitle>План отчёта по складам</PageTitle>
+<PageTitle>Планирование отчёта по складам</PageTitle>
 <NavigationLock ConfirmExternalNavigation="@(_plan?.Dirty==true)" />
-<ClayEntityForm Loading="_busy">
+<ClayEntityForm Options="_formOptions" Loading="_busy">
     <Toolbar>
-        <MudText Typo="Typo.h6">План отчёта по складам</MudText>
+        <ClayToolbar>
+        <MudText Typo="Typo.h6">Планирование отчёта по складам</MudText>
         <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(false))">Применить</MudButton>
         <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(true))">ОК</MudButton>
         <MudButton Disabled="Locked" OnClick="@(()=>Request(0))">Закрыть</MudButton>
+        </ClayToolbar>
     </Toolbar>
     <ChildContent>
         @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
@@ -31,27 +33,41 @@
             <MudButton Disabled="@(_busy || _unknown)" OnClick="@(()=>Load(target,[]))">Отбросить</MudButton>
             <MudButton OnClick="@(()=>_pending=null)" Disabled="_busy">Остаться</MudButton>
         }
-        <MudSelect T="int" Value="@(_plan?.Report??0)" ValueChanged="Request" Label="Отчёт" Variant="Variant.Outlined" Disabled="Locked">
-            @foreach(var report in _choices){<MudSelectItem Value="report.Id">@report.Name</MudSelectItem>}
-        </MudSelect>
+        <div class="store-plan-head">
+            <label class="store-label" for="store-report">Тип отчёта:</label>
+            <MudSelect T="int" InputId="store-report" Margin="Margin.Dense" Value="@(_plan?.Report??0)" ValueChanged="Request" Variant="Variant.Outlined" Disabled="Locked">
+                @foreach(var report in _choices){<MudSelectItem Value="report.Id">@report.Name</MudSelectItem>}
+            </MudSelect>
+            @if(Access==null){<MudText>Для записи требуется подтверждение прав на полный состав отчёта.</MudText>}
+        </div>
         @if(_plan is {} plan)
         {
-            @if(Access==null){<MudText>Для записи требуется подтверждение прав на полный состав отчёта.</MudText>}
-            <MudText>Всего @plan.Rows.Count. Выбраны @string.Join(", ",plan.Rows.Where(x=>plan.Selected.Contains(x.Id)).Select(x=>x.Name))</MudText>
-            <MudButton Disabled="Locked" OnClick="@(()=>plan.Insert(0))">В начало</MudButton>
-            <MudButton Disabled="Locked" OnClick="@(()=>plan.Step(false))">Выше</MudButton>
-            <MudButton Disabled="Locked" OnClick="@(()=>plan.Step(true))">Ниже</MudButton>
-            <MudButton Disabled="Locked" OnClick="@(()=>plan.Insert(plan.Rows.Count))">В конец</MudButton>
-            <MudButton Disabled="Locked" OnClick="@(()=>_confirm=true)">Исключить</MudButton>
-            <MudButton Disabled="Locked" OnClick="@(()=>Load(plan.Report,[]))">Сбросить</MudButton>
+            var names=string.Join(", ",plan.Rows.Where(x=>plan.Selected.Contains(x.Id)).Select(x=>x.Name));
+            <div class="store-plan-selection">
+                <span>Всего: @plan.Rows.Count</span>
+                <span class="store-plan-names" title="@names" tabindex="0">@(names.Length==0?"Нет выбранных складов":"Выбраны "+names)</span>
+            </div>
+            <div class="store-plan-actions">
+                <div class="store-actions" role="group" aria-label="Перемещение выделенных складов">
+                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>plan.Insert(0))">В начало</MudButton>
+                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>plan.Step(false))">Выше</MudButton>
+                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>plan.Step(true))">Ниже</MudButton>
+                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>plan.Insert(plan.Rows.Count))">В конец</MudButton>
+                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>_confirm=true)">Исключить</MudButton>
+                    <MudButton Disabled="Locked" OnClick="@(()=>Load(plan.Report,[]))">Сбросить</MudButton>
+                </div>
+                <div class="store-insert" role="group" aria-label="Вставка после строки">
+                    <MudTextField T="string" InputId="store-target" Placeholder="№ или название" title="Исходный № или название, числовое в кавычках. 0 — в начало"
+                        aria-label="Исходный номер или название" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true"
+                        Disabled="@(Locked || plan.Selected.Count==0)" @bind-Value="_target" OnKeyDown="@(e=>{if(e.Key=="Enter") Insert();})" />
+                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" Variant="Variant.Outlined" OnClick="Insert">Вставить после</MudButton>
+                </div>
+            </div>
             @if(_confirm)
             {
-                <MudButton Disabled="Locked" OnClick="@(()=>{plan.Exclude();_confirm=false;})">Подтвердить исключение</MudButton>
+                <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>{plan.Exclude();_confirm=false;})">Подтвердить исключение</MudButton>
                 <MudButton OnClick="@(()=>_confirm=false)">Отменить исключение</MudButton>
             }
-            <MudTextField T="string" Label="Исходный № или название, числовое в кавычках" Variant="Variant.Outlined" Immediate="true"
-                Disabled="Locked" @bind-Value="_target" OnKeyDown="@(e=>{if(e.Key=="Enter") Insert();})" />
-            <MudButton Disabled="Locked" OnClick="Insert">Вставить после</MudButton>
             <ClayGrid @key="plan" TEntity="StorePosition" Options="_options" Items="@plan.Rows.ToArray()" TotalCount="plan.Rows.Count">
                 <ColumnDefs>
                     <ClayColumnDef ColumnId="1" SqlName="Position" DisplayName="№ / исходный №" />
@@ -90,6 +106,7 @@
     </ChildContent>
 </ClayEntityForm>
 @code {
+    private readonly ClayEntityFormOptions _formOptions=new(){Class="store-plan-form"};
     private readonly ClayGridOptions _options=new(){Id="store-plan",ShowPagination=false,ShowToolbar=false,AllowSorting=false,EnableValueFilter=false};
     private StorePlan? _plan;
     private StoreOption[] _choices=[];

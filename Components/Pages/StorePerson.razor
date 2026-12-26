@@ -13,64 +13,77 @@
 @implements IDisposable
 
 <PageTitle>Реквизиты лица</PageTitle>
-<ClayEntityForm Loading="_loading">
+<ClayEntityForm Options="_formOptions" Loading="_loading">
     <Toolbar>
+        <ClayToolbar>
         <MudText Typo="Typo.h6">Реквизиты — @_form?.Text("isName")</MudText>
         <MudButton Class="store-print" Disabled="@(_printing || _form==null)" OnClick="Print">Печать</MudButton>
         <MudButton OnClick="@(()=>Edit(f=>f.Clear()))">Очистить</MudButton>
-        <MudButton OnClick="@(()=>Edit(f=>f.English=!f.English))">@(_form?.English==true?"Русский":"English")</MudButton>
+        </ClayToolbar>
     </Toolbar>
     <ChildContent>
         @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
         @if(_form is {} form && _data is {} data)
         {
-            <MudGrid Spacing="2">
-                @foreach(var field in StorePrint.Fields)
-                {
-                    <MudItem xs="12" md="4">
-                        <ClayCheckbox State="form.Has(field)" Disabled="@(!form.Has(field) && string.IsNullOrWhiteSpace(form.Text(field)))"
-                            Label="@StorePrint.Labels[Array.IndexOf(StorePrint.Fields,field)]" StateChanged="@(x=>Edit(f=>f.Toggle(field,x==true)))" />
-                    </MudItem>
-                    <MudItem xs="12" md="8"><MudText>@form.Text(field)</MudText></MudItem>
-                }
-                @foreach(var kind in new[]{1,8,2})
-                {
-                    <MudItem xs="12" md="4">
-                        <ClayCheckbox State="@(form.Kind==kind)" Disabled="@(!form.Accounts(kind).Any())"
-                            Label="@(kind==1?"Расчётный счёт":kind==8?"Специальный счёт":"Валютный счёт")"
-                            StateChanged="@(x=>Edit(f=>f.Choose(x==true?kind:0)))" />
-                    </MudItem>
-                }
-                @if(data.Accounts.Length==0){<MudItem xs="12">Нет действующих счетов с доступными банковскими реквизитами.</MudItem>}
-                @if(form.Kind==2)
-                {
-                    <MudItem xs="12" md="4">
-                        <MudSelect T="int?" Label="Валюта" Variant="Variant.Outlined" Clearable="true" Value="form.Currency" ValueChanged="@(x=>Edit(f=>f.ChangeCurrency(x)))">
-                            @foreach(var value in form.Currencies){<MudSelectItem T="int?" Value="@((int?)value.Currency)">@value.CurrencyName</MudSelectItem>}
-                        </MudSelect>
-                    </MudItem>
-                }
-                @if(form.Kind!=0)
-                {
-                    <MudItem xs="12" md="8">
-                        <MudSelect T="int?" Label="Счёт" Variant="Variant.Outlined" Clearable="true" Value="form.Account" ValueChanged="@(x=>Edit(f=>f.Select(x)))">
-                            @foreach(var item in form.Candidates){<MudSelectItem T="int?" Value="@((int?)item.Id)">@item.Name @item.Iban</MudSelectItem>}
-                        </MudSelect>
-                        <MudText>@form.Candidates.SingleOrDefault(x=>x.Id==form.Account)?.Preview(form.English)</MudText>
-                    </MudItem>
-                }
-                <MudItem xs="12" md="4"><ClayCheckbox Label="Первая подпись" State="form.Sign" Disabled="@(data.Signers.Length==0)"
-                    StateChanged="@(x=>Edit(f=>f.Signature(x==true)))" /></MudItem>
-                @if(form.Sign)
-                {
-                    <MudItem xs="12" md="8">
-                        <MudSelect T="int?" Label="Подписант" Variant="Variant.Outlined" Value="form.Signer" ValueChanged="@(x=>Edit(f=>f.Signer=x))">
-                            @foreach(var person in data.Signers){<MudSelectItem T="int?" Value="@((int?)person.Id)">@person.Name</MudSelectItem>}
-                        </MudSelect>
-                        <MudText>@data.Signers.SingleOrDefault(x=>x.Id==form.Signer)?.Post</MudText>
-                    </MudItem>
-                }
-            </MudGrid>
+            <div class="store-print-layout">
+                <fieldset class="store-group store-languages">
+                    <legend>Язык отчёта</legend>
+                    <MudButton aria-pressed="@(form.English?"false":"true")" Color="Color.Primary"
+                        Variant="@(!form.English?Variant.Filled:Variant.Outlined)" OnClick="@(()=>Edit(f=>f.English=false))">Русский</MudButton>
+                    <MudButton aria-pressed="@(form.English?"true":"false")" Color="Color.Primary"
+                        Variant="@(form.English?Variant.Filled:Variant.Outlined)" OnClick="@(()=>Edit(f=>f.English=true))">English</MudButton>
+                </fieldset>
+                <fieldset class="store-group store-print-data">
+                    <legend>Выберите реквизиты компании для отчёта</legend>
+                    @foreach(var field in StorePrint.Fields)
+                    {
+                        <div class="store-row" data-print="@field">
+                            <ClayCheckbox State="form.Has(field)" Disabled="@(!form.Has(field) && string.IsNullOrWhiteSpace(form.Text(field)))"
+                                Label="@StorePrint.Labels[Array.IndexOf(StorePrint.Fields,field)]" StateChanged="@(x=>Edit(f=>f.Toggle(field,x==true)))" />
+                            @if(form.Has(field)){<MudText>@form.Text(field)</MudText>}
+                        </div>
+                    }
+                    @foreach(var kind in new[]{1,8,2})
+                    {
+                        <div class="store-row" data-account="@kind">
+                            <ClayCheckbox State="@(form.Kind==kind)" Disabled="@(!form.Accounts(kind).Any())"
+                                Label="@(kind==1?"Расчётный счёт (руб.)":kind==8?"Специальный счёт (руб.)":"Валютный счёт")"
+                                StateChanged="@(x=>Edit(f=>f.Choose(x==true?kind:0)))" />
+                            @if(form.Kind==kind)
+                            {
+                                <div class="store-bank">
+                                    <div class="store-account-fields">
+                                        @if(kind==2)
+                                        {
+                                            <MudSelect T="int?" Label="Валюта" Margin="Margin.Dense" Variant="Variant.Outlined" Clearable="true" Value="form.Currency" ValueChanged="@(x=>Edit(f=>f.ChangeCurrency(x)))">
+                                                @foreach(var value in form.Currencies){<MudSelectItem T="int?" Value="@((int?)value.Currency)">@value.CurrencyName</MudSelectItem>}
+                                            </MudSelect>
+                                        }
+                                        <MudSelect T="int?" Label="Счёт" Margin="Margin.Dense" Variant="Variant.Outlined" Clearable="true" Value="form.Account" ValueChanged="@(x=>Edit(f=>f.Select(x)))">
+                                            @foreach(var item in form.Candidates){<MudSelectItem T="int?" Value="@((int?)item.Id)">@item.Name @item.Iban</MudSelectItem>}
+                                        </MudSelect>
+                                    </div>
+                                    <MudText>@form.Candidates.SingleOrDefault(x=>x.Id==form.Account)?.Preview(form.English)</MudText>
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if(data.Accounts.Length==0){<MudText>Нет действующих счетов с доступными банковскими реквизитами.</MudText>}
+                    <div class="store-row" data-print="sign1">
+                        <ClayCheckbox Label="Первая подпись" State="form.Sign" Disabled="@(data.Signers.Length==0)"
+                            StateChanged="@(x=>Edit(f=>f.Signature(x==true)))" />
+                        @if(form.Sign)
+                        {
+                            <div class="store-signer">
+                                <MudSelect T="int?" Label="Подписант" Margin="Margin.Dense" Variant="Variant.Outlined" Value="form.Signer" ValueChanged="@(x=>Edit(f=>f.Signer=x))">
+                                    @foreach(var person in data.Signers){<MudSelectItem T="int?" Value="@((int?)person.Id)">@person.Name</MudSelectItem>}
+                                </MudSelect>
+                                <MudText>@data.Signers.SingleOrDefault(x=>x.Id==form.Signer)?.Post</MudText>
+                            </div>
+                        }
+                    </div>
+                </fieldset>
+            </div>
         }
     </ChildContent>
 </ClayEntityForm>
@@ -78,6 +91,7 @@
 @code {
     /// <summary>Идентификатор из досье.</summary>
     [SupplyParameterFromQuery(Name="personId")] public string? PersonKey {get;set;}
+    private readonly ClayEntityFormOptions _formOptions=new(){MaxWidth="900px",Class="store-print-form"};
     private StoreRequisites? _data;
     private StorePrint? _form;
     private int _revision;
