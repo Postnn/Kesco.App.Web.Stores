@@ -1,3 +1,4 @@
+using Clayzor.Lib.Web.Controls.Components.Form;
 using System.Text.Json;
 using Clayzor.Lib.Entities.Stores;
 using Clayzor.Lib.Web.Controls.Services;
@@ -11,20 +12,21 @@ public partial class StoreEditor
 {
     private StoreReport[] _reports=[];
     private HashSet<int> _selected=[];
-    private bool _saving,_unknown,_cancel,_done;
-    private bool _sending;
+    private bool _saving,_unknown,_done;
+    private bool _sending,_pendingReturn;
     private bool InputLocked=>_sending || _done;
     private StoreDelivery? _return;
     private ClayDraftRegistration? _draft;
     private Task _draftWrite=Task.CompletedTask;
     private sealed record Snapshot(StoreCard Card,int[] Reports,StoreCard? Original=null,int[]? Visible=null,int[]? Included=null);
     private Snapshot? _conflictingDraft;
-    private bool Writable=>_conflictingDraft==null && !_refreshing && Services.GetService<IStoreWriteAccess>()!=null && !_unknown && !_done;
+    private bool Writable=>_conflictingDraft==null && !_refreshing && !_unknown && !_done;
     private bool ReportsDirty=>!_selected.SetEquals(_reports.Where(x=>x.Included).Select(x=>x.Id));
 
     private void SelectReport(StoreReport report,bool on)
     {
         if(InputLocked || _conflictingDraft!=null || _refreshing || !_reports.Any(x=>ReferenceEquals(x,report))) return;
+        _validationAttempt=0;
         if(on) _selected.Add(report.Id);else _selected.Remove(report.Id);
         _edit++;
     }
@@ -99,11 +101,63 @@ public partial class StoreEditor
         await Services.GetRequiredService<IJSRuntime>().InvokeVoidAsync("storesWindow.close");
     }
 
+    private int _validationAttempt;
+    private StoreField? _typeField,_storageField,_keeperField,_managerField,_resourceField;
+    private MudBlazor.MudTextField<string>? _nameField;
+
+    private IEnumerable<(string Label,StoreField? Field)> MissingFields(StoreCard row)
+    {
+        var bank=StoreRules.Bank(row.Type);
+        if (row.Type is not >0) yield return ("Тип склада",_typeField);
+        if (StoreRules.Warehouse(row.Type) && row.Storage is not >0)
+            yield return ("Место хранения",_storageField);
+        if (!row.Unknown && string.IsNullOrWhiteSpace(row.Name) && (row.Type!=2 || string.IsNullOrWhiteSpace(row.Iban)))
+            yield return (row.Type==2 ? "Номер счёта или IBAN" : bank ? "Номер счёта" : "Название",null);
+        if (row.Keeper is not >0) yield return (bank ? "Банк" : "Хранитель",_keeperField);
+        if (row.Manager is not >0) yield return ("Распорядитель",_managerField);
+        if (row.Resource is not >0) yield return (bank || row.Type is 11 or 12 ? "Валюта" : "Ресурс",_resourceField);
+    }
+
+    private void RefreshFieldNotifications()
+    {
+        RefreshNotifications();
+        _validationAttempt=0;
+        Services.GetRequiredService<MudBlazor.ISnackbar>().Add("Уведомления обновлены. Ввод сохранён в форме.",MudBlazor.Severity.Info);
+    }
+
+    private long _reload;
+    private async Task<ClayEditorState?> ReadEditorStateAsync()
+    {
+        if (_saving || _done || _card==null) return null;
+        var version=_version;
+        var edit=_edit;
+        var draft=_draft;
+        var inputRevision=_inputRevision;
+        try
+        {
+            await _draftWrite;
+            var state=draft==null ? null : await draft.ReadEditorCloseStateAsync();
+            if (version!=_version || edit!=_edit || inputRevision!=_inputRevision || draft!=_draft || _saving || _done) return null;
+            return new(Dirty || state?.HasRaw==true || _conflictingDraft!=null ||
+                _fields?.Errors.Length>0 || _unknown,version,edit,state?.Revision,_inputRevision);
+        }
+        catch (Exception)
+        {
+            if (version==_version && edit==_edit)
+            {
+                _error="Не удалось проверить ввод. Данные в форме сохранены.";
+                StateHasChanged();
+            }
+            return null;
+        }
+    }
+
     private async Task ResetAsync()
     {
         if(_saving || _unknown || _card==null) return;
         var version=_version;
         var edit=_edit;
+        var inputRevision=_inputRevision;
         _saving=true;
         try
         {
@@ -111,7 +165,8 @@ public partial class StoreEditor
             var fresh=_card.Id>0?await StoreCard.ReadAsync(Persons,actor,_card.Id,default):_initial!;
             var type=fresh.Type is >0?(await StoreLookup.ReadAsync(Persons,null,actor,new(StoreCatalog.Type,[],[]),"",fresh.Type,1,default)).SingleOrDefault():null;
             var reports=await StoreWrite.ReportsAsync(Persons,fresh,default);
-            if(version!=_version || edit!=_edit) return;
+            if(version!=_version || edit!=_edit || inputRevision!=_inputRevision || _done) return;
+            if (await Session.RequireAsync()!=actor || version!=_version || edit!=_edit || inputRevision!=_inputRevision || _done) return;
             _reportVersion++;
             _refreshing=false;
             _root=type?.Root;
@@ -119,10 +174,13 @@ public partial class StoreEditor
             _selected=reports.Where(x=>x.Included).Select(x=>x.Id).ToHashSet();
             _conflictingDraft=null;
             _card=_initial=fresh;
+            _validationAttempt=0;
+            _reload++;
+            RefreshNotifications();
             BindPresence(fresh.Id,actor.Id);
             _edit++;
-            _cancel=false;
             _error=null;
+            Services.GetRequiredService<MudBlazor.ISnackbar>().Add("Карточка обновлена.",MudBlazor.Severity.Info);
         }
         catch(Exception)
         {
@@ -135,31 +193,39 @@ public partial class StoreEditor
         finally {_saving=false;}
     }
 
-    private async Task SaveAsync(bool close,bool export=false)
+    private async Task<bool> SaveAsync()
     {
-        if(_conflictingDraft!=null || _saving || _refreshing || _done || _unknown || _card==null || _initial==null || export && _card.Id==0) return;
+        if(!Dirty || _conflictingDraft!=null || _saving || _refreshing || _done || _unknown || _card==null || _initial==null) return false;
         var version=_version;
         var edit=_edit;
         var input=_card;
         var reports=_reports;
         var selected=_selected.ToArray();
         _saving=true;
+        StateHasChanged();
         _error=null;
         try
         {
+            if (MissingFields(input).FirstOrDefault() is { Label:not null } first)
+            {
+                _validationAttempt++;
+                StateHasChanged();
+                if (first.Field!=null) await first.Field.FocusAsync();
+                else if (_nameField!=null) await _nameField.FocusAsync();
+                return false;
+            }
+            _validationAttempt=0;
             if(_fields!=null)
             {
                 await _fields.ValidateAsync();
                 if(!_fields.IsValid) throw new FormatException("Исправьте ошибки ввода перед отправкой.");
             }
             var actor=await Session.RequireAsync();
-            if(version!=_version || edit!=_edit) return;
+            if(version!=_version || edit!=_edit) return false;
             if(Dirty || input.Id==0)
             {
-                if(Services.GetService<IStoreWriteAccess>() is not {} access)
-                    throw new FormatException("Не подтверждён контракт записи складов.");
                 if(_draft!=null) await _draft.EnsureCommandAllowedAsync();
-                if(version!=_version || edit!=_edit) return;
+                if(version!=_version || edit!=_edit) return false;
                 if(input.Agreement is >0)
                 {
                     var docs=Services.GetKeyedService<Clayzor.Lib.DALC.DbManager>("DS_doc");
@@ -169,11 +235,12 @@ public partial class StoreEditor
                     if(roles.Other || roles.First.HasValue && roles.First!=input.Keeper ||
                         roles.Second.HasValue && roles.Second!=input.Manager)
                         throw new FormatException("Участники договора изменились.");
-                    if(version!=_version || edit!=_edit) return;
+                    if(version!=_version || edit!=_edit) return false;
                 }
-                var saved=await StoreWrite.SaveAsync(Persons,access,actor,_initial,input,reports,
+                var saved=await StoreWrite.SaveCardAsync(Persons,actor,_initial,input,_root,reports,
                     reports.Length==0?null:selected,default);
-                if(version!=_version) return;
+                if(version!=_version) return false;
+                _pendingReturn=false;
                 _initial=saved;
                 BindPresence(saved.Id,actor.Id);
                 // Обновление панели могло завершиться во время Apply. Подтверждаем только отправленную разницу.
@@ -198,35 +265,56 @@ public partial class StoreEditor
                     else _draftEdit=-1;
                 }
             }
-            if(version!=_version || edit!=_edit || _card==null) return;
-            if(export)
-            {
-                var url=StoreCardInput.Export(Services.GetRequiredService<IConfiguration>()["URI_export"],_card);
-                if(!await Services.GetRequiredService<ClayFormWindowService>().OpenAsync(url,"store-export",default))
-                    _error="Окно экспорта заблокировано.";
-            }
-            if(close)
-            {
-                // Apply остаётся редактируемым. До окончательного ACK блокируем DOM и уже отправленные события.
-                _sending=true;
-                StateHasChanged();
-                var delivered=_return?.Selection!=true || await _return.SendAsync(_card.Id,_card.Caption,true);
-                if(version!=_version || edit!=_edit) return;
-                if(!delivered)
-                {
-                    _error="Склад сохранён. Получатель не подтвердил возврат. Повторите только возврат.";
-                    return;
-                }
-                _done=true;
-                _presence=null;
-                if(_draft!=null) await _draft.DiscardAsync();
-                if(_return?.Selection!=true) await Services.GetRequiredService<IJSRuntime>().InvokeVoidAsync("storesWindow.close");
-            }
+            if(version!=_version || edit!=_edit || _card==null) return false;
+            return true;
         }
         catch(StoreCommitUnknownException ex){_unknown=true;_error=ex.Message;}
         catch(FormatException ex){_error=ex.Message;}
         catch(InvalidOperationException){_error="Не удалось выполнить команду. Проверьте, не изменились ли данные или права.";}
         catch(Exception){_error="Не удалось выполнить команду. Проверьте доступ и состояние записи.";}
-        finally {_sending=false;_saving=false;}
+        finally { _saving=false; StateHasChanged(); }
+        return false;
+    }
+
+    private async Task ExportAsync()
+    {
+        if (_card is not {Id:>0} || _saving || _unknown || _done || _conflictingDraft!=null) return;
+        try
+        {
+            if (Dirty && !await SaveAsync()) return;
+            var url=StoreCardInput.Export(Services.GetRequiredService<IConfiguration>()["URI_export"],_card);
+            if(!await Services.GetRequiredService<ClayFormWindowService>().OpenAsync(url,"store-export",default))
+                _error="Окно экспорта заблокировано.";
+        }
+        catch (Exception) { _error="Не удалось открыть экспорт в 1С."; }
+    }
+
+    private async Task CompleteAsync()
+    {
+        if (_card==null || Dirty || _done || _unknown || _saving) return;
+        var version=_version;
+        var edit=_edit;
+        var inputRevision=_inputRevision;
+        _saving=true;
+        try
+        {
+            _sending=true;
+            StateHasChanged();
+            var delivered=_return?.Selection!=true || await _return.SendAsync(_card.Id,_card.Caption,true);
+            if(version!=_version || edit!=_edit) return;
+            if(!delivered)
+            {
+                _pendingReturn=true;
+                _error="Склад сохранён. Получатель не подтвердил возврат. Повторите только возврат.";
+                return;
+            }
+            _pendingReturn=false;
+            _done=true;
+            _presence=null;
+            if(_draft!=null) await _draft.DiscardAsync();
+            if(_return?.Selection!=true) await Services.GetRequiredService<IJSRuntime>().InvokeVoidAsync("storesWindow.close");
+        }
+        catch (Exception) { _error="Склад сохранён. Не удалось завершить возврат."; }
+        finally { _sending=false; _saving=false; }
     }
 }

@@ -11,40 +11,45 @@
 @inject IServiceProvider Services
 @implements IAsyncDisposable
 
-<PageTitle>@Title</PageTitle>
+<PageTitle>@Title @(Dirty?"*":"")</PageTitle>
 <NavigationLock ConfirmExternalNavigation="Dirty" />
 @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
 <ClayEntityForm Options="_formOptions" Loading="_loading" LoadingText="Загрузка склада…" Changed="@(_card is {Id:>0} c?new ClayChangeInfo(c.Editor,null,c.Stamp):null)">
     <Toolbar>
-        <ClayToolbar>
-        <ClayPresencePanel Target="_presence" />
-        <MudText Typo="Typo.h6">@Title @(Dirty?"*":"")</MudText>
-        @if(_card!=null)
+        @if (_card!=null)
         {
-            <MudButton StartIcon="@Icons.Material.Filled.Check" Class="store-ok" Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || !Writable && (_card.Id==0 || Dirty))" OnClick="@(()=>SaveAsync(true))">ОК</MudButton>
-            <MudButton StartIcon="@Icons.Material.Filled.Save" Class="store-apply-card" Disabled="@(_saving || !Writable || !Dirty && _card.Id!=0)" OnClick="@(()=>SaveAsync(false))">Сохранить</MudButton>
-            <MudButton Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="@(()=>SaveAsync(false,true))">Экспорт в 1С</MudButton>
-            <MudButton StartIcon="@Icons.Material.Filled.Close" Disabled="_saving" OnClick="@(()=>_cancel=true)">Отмена</MudButton>
+            <ClayEditorToolbar @key="_version" Modified="Dirty" IsNew="@(_card.Id==0)"
+                SaveBlocked="@(_saving || !Writable)" ResetBlocked="_unknown"
+                SaveAsync="SaveAsync" OnSavedClose="CompleteAsync" OnDiscardClose="CloseAsync"
+                OnReload="ResetAsync" OnRefreshNotifications="RefreshFieldNotifications" ReadStateAsync="ReadEditorStateAsync">
+                <BeforeRefresh>
+                    @if (_pendingReturn && !Dirty)
+                    {
+                        <ClayToolbarButton Options="_retryReturn" Disabled="_saving" OnClick="CompleteAsync" />
+                    }
+                    <ClayToolbarButton Options="_exportOptions" Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="ExportAsync" />
+                </BeforeRefresh>
+            </ClayEditorToolbar>
         }
-        </ClayToolbar>
     </Toolbar>
     <ChildContent>
+        <ClayPresencePanel Target="_presence" />
         @if(_card is {} row)
         {
             @if(_conflictingDraft!=null)
             {
                 <ClayAlert Severity="Severity.Warning" Message="Черновик сохранён, но исходная версия склада или участие в отчётах изменились. Запись заблокирована. Скопируйте нужный ввод и выберите «Отмена» → «Сбросить» для перечитывания." />
             }
-            else if(Services.GetService<IStoreWriteAccess>()==null){<MudText>Запись отключена до подтверждения прав и контракта процедуры.</MudText>}
-            @if(_cancel)
+            @if (_validationAttempt>0 && MissingFields(row).ToArray() is { Length: >0 } missing)
             {
-                <MudButton OnClick="CloseAsync">Закрыть без сохранения</MudButton>
-                <MudButton OnClick="ResetAsync" Disabled="_unknown">Сбросить</MudButton>
-                <MudButton OnClick="@(()=>_cancel=false)">Продолжить</MudButton>
+                <div class="store-required-summary" @key="_validationAttempt" role="alert">
+                    <ClayAlert Severity="Severity.Warning" Message="@($"Заполните обязательные поля — {string.Join(", ",missing.Select(x=>x.Label))}.")" />
+                </div>
             }
             <fieldset disabled="@InputLocked" inert="@InputLocked" class="store-editor-fields">
             <MudForm @ref="_fields" Disabled="InputLocked">
-            <div class="store-card" @key="_version">
+            <ClayEditorFocusScope @key="(_version,_reload)" Label="Поля склада" Ready="@(!_loading && !InputLocked)" AdvanceOnEnter="true">
+            <div class="store-card" @oninput="TrackInput">
                 @if (!_refreshing && _reports.Length>0)
                 {
                     <fieldset class="store-group store-reports">
@@ -74,25 +79,35 @@
                         <ClayDatePicker Value="row.End" ValueChanged="@(x=>Change(row with{End=x}))" Options="_throughOptions" />
                     </div>
                 </div>
-                @if(row.Start>DateTime.Today || row.End<DateTime.Today)
+                @if(row.Start>_today)
                 {
-                    <MudText>@(row.Start>DateTime.Today?"Срок действия ещё не начался":"Срок действия истёк")</MudText>
+                    <MudText>Срок действия ещё не начался</MudText>
                 }
-                <StoreField Label="Тип склада" Scope="@(new(StoreCatalog.Type,[],[],GroupId:_group))" Value="row.Type" Changed="SetType" />
+                @if(row.End<_today)
+                {
+                    <MudText>Срок действия истёк</MudText>
+                }
+                @if(row.End<row.Start)
+                {
+                    <MudText Color="Color.Error">Конец действия раньше начала</MudText>
+                }
+                <StoreField @ref="_typeField" Label="Тип склада" Scope="@(new(StoreCatalog.Type,[],[]))" Value="row.Type" Changed="SetType" />
                 @if(StoreRules.Warehouse(row.Type))
                 {
-                    <StoreField Label="Место хранения" Scope="@(new(StoreCatalog.Storage,[],[]))" Value="row.Storage" Changed="@(x=>Change(row with{Storage=x?.Id}))" />
+                    <StoreField @ref="_storageField" Label="Место хранения" Scope="@(new(StoreCatalog.Storage,[],[]))" Value="row.Storage" Changed="@(x=>Change(row with{Storage=x?.Id}))" />
                 }
+                @{ var nameRequired = !row.Unknown && (row.Type!=2 || string.IsNullOrWhiteSpace(row.Iban));
+                   var ibanRequired = !row.Unknown && row.Type==2 && string.IsNullOrWhiteSpace(row.Name); }
                 <div class="store-row">
-                    <label class="store-label" for="store-name">@(StoreRules.Bank(row.Type)?"Номер счёта":"Название"):@if(!row.Unknown && row.Type!=2){<span class="clay-field-required">*</span>}</label>
-                    <MudTextField T="string" InputId="store-name" Disabled="@(row.Unknown || InputLocked)" Value="row.Name" Immediate="true"
-                        AutoFocus="true" Margin="Margin.Dense" Variant="Variant.Outlined" title="@row.Name" ValueChanged="@(x=>Change(row with{Name=x}))" />
+                    <label class="store-label" for="store-name">@(StoreRules.Bank(row.Type)?"Номер счёта":"Название"):@if(nameRequired){<span class="clay-field-required">*</span>}</label>
+                    <MudTextField T="string" @ref="_nameField" InputId="store-name" Disabled="@(row.Unknown || InputLocked)" Value="row.Name" Immediate="true"
+                        aria-required="@(nameRequired ? "true" : "false")" Class="@RequiredClass(nameRequired,row.Name)" Margin="Margin.Dense" Variant="Variant.Outlined" title="@row.Name" ValueChanged="@(x=>Change(row with{Name=x}))" />
                 </div>
                 @if(row.Type==2)
                 {
                     <div class="store-row">
-                        <label class="store-label" for="store-iban">IBAN:</label>
-                        <MudTextField T="string" InputId="store-iban" Disabled="@(row.Unknown || InputLocked)" Value="row.Iban" Immediate="true"
+                        <label class="store-label" for="store-iban">IBAN:@if(ibanRequired){<span class="clay-field-required">*</span>}</label>
+                        <MudTextField T="string" InputId="store-iban" aria-required="@(ibanRequired ? "true" : "false")" Class="@RequiredClass(ibanRequired,row.Iban)" Disabled="@(row.Unknown || InputLocked)" Value="row.Iban" Immediate="true"
                             Margin="Margin.Dense" Variant="Variant.Outlined" title="@row.Iban" ValueChanged="@(x=>Change(row with{Iban=x}))" />
                     </div>
                 }
@@ -102,13 +117,13 @@
                         <ClayCheckbox Label="Номер счёта неизвестен" Disabled="InputLocked" State="row.Unknown" StateChanged="@(x=>Change(row with{Unknown=x==true}))" />
                     </div>
                 }
-                <StoreField Label="@(StoreRules.Bank(row.Type)?"Банк":"Хранитель")" Scope="@(new(StoreRules.Bank(row.Type)?StoreCatalog.Bank:StoreCatalog.Keeper,[],[]))" Value="row.Keeper" Changed="@(x=>ChangeContext(row with{Keeper=x?.Id}))" />
-                <StoreField Label="Распорядитель" Scope="@(new(StoreCatalog.Keeper,[],[]))" Value="row.Manager" Changed="@(x=>ChangeContext(row with{Manager=x?.Id,Department=null}))" />
+                <StoreField @ref="_keeperField" Label="@(StoreRules.Bank(row.Type)?"Банк":"Хранитель")" Scope="@(new(StoreRules.Bank(row.Type)?StoreCatalog.Bank:StoreCatalog.Keeper,[],[]))" Value="row.Keeper" Changed="@(x=>ChangeContext(row with{Keeper=x?.Id}))" />
+                <StoreField @ref="_managerField" Label="Распорядитель" Scope="@(new(StoreCatalog.Keeper,[],[]))" Value="row.Manager" Changed="@(x=>ChangeContext(row with{Manager=x?.Id,Department=null}))" />
                 @if(StoreRules.Warehouse(row.Type))
                 {
                     <StoreField Label="Подразделение распорядителя" Scope="@(row.Manager is >0?new(StoreCatalog.Department,[row.Manager.Value],[]):null)" Value="row.Department" Changed="@(x=>Change(row with{Department=x?.Id}))" />
                 }
-                <StoreField Label="@(StoreRules.Bank(row.Type) || row.Type is 11 or 12?"Валюта":"Ресурс")" Scope="@(_root is >0?new(StoreCatalog.Resource,[_root.Value],[]):null)" Value="row.Resource" Changed="@(x=>ChangeContext(row with{Resource=x?.Id}))" />
+                <StoreField @ref="_resourceField" Label="@(StoreRules.Bank(row.Type) || row.Type is 11 or 12?"Валюта":"Ресурс")" Scope="@(_root is >0 ? new(StoreCatalog.Resource,[_root.Value],[]) : row.Type is null or 0 ? new(StoreCatalog.Resource,[],[],NoDependency:true) : null)" Value="row.Resource" Changed="@(x=>ChangeContext(row with{Resource=x?.Id}))" />
                 @if(StoreRules.Contract(row))
                 {
                     <StoreField Label="Договор" Scope="@AgreementScope(row)" Value="row.Agreement" Changed="AgreementChanged" />
@@ -127,6 +142,7 @@
                         Disabled="InputLocked" ValueChanged="@(x=>Change(row with{Note=x}))" />
                 </div>
             </div>
+            </ClayEditorFocusScope>
             </MudForm>
             </fieldset>
         }
@@ -136,21 +152,40 @@
 @code {
     /// <summary>Маршрут карточки в текущем компоненте.</summary>
     [SupplyParameterFromQuery(Name="id")] public string? Key {get;set;}
-    private readonly ClayEntityFormOptions _formOptions=new(){MaxWidth="750px",Class="store-card-form"};
+    private string? RequiredClass(bool required,string? value) =>
+        required && !InputLocked && string.IsNullOrWhiteSpace(value) ? "clay-required-empty" : null;
+
+    private readonly ClayEntityFormOptions _formOptions = new() { Class = "store-card-form", MaxWidth = "100%" };
+    private readonly ClayToolbarButtonOptions _retryReturn = new() { Text="Повторить возврат", Icon=Icons.Material.Filled.Reply, Title="Вернуть сохранённый склад без повторной записи" };
+    private readonly ClayToolbarButtonOptions _exportOptions = new() { Text = "Экспорт в 1С", Icon = Icons.Material.Filled.FileUpload, Title = "Экспортировать склад в 1С" };
     private readonly ClayDatePickerOptions _fromOptions=new(){Label="с",LabelPlacement=ClayLabelPlacement.Left};
     private readonly ClayDatePickerOptions _throughOptions=new(){Label="по",LabelPlacement=ClayLabelPlacement.Left};
     private MudForm? _fields;
     private StoreCard? _card,_initial;
-    private int? _root,_group;
+    private int? _root;
     private string? _error,_address;
     private bool _loading;
-    private long _version,_edit;
+    private long _version,_edit,_inputRevision;
+    // Ввод в календарь или список может опередить принятие типизированного значения.
+    private void TrackInput()
+    {
+        _inputRevision++;
+        _validationAttempt=0;
+    }
     private string Title=>_card==null?"Склад":_card.Id==0?"Новый склад":"Склад № "+_card.Id;
-    private bool Dirty=>_card!=_initial || ReportsDirty;
+    private DateTime _today=DateTime.Today;
+    private void RefreshNotifications() => _today=(Services.GetService<TimeProvider>()??TimeProvider.System).GetLocalNow().Date;
+    // Пустая строка из контрола и отсутствующее начальное значение означают один и тот же ввод.
+    private static StoreCard? Comparable(StoreCard? row)=>row is null ? null : row with
+    {
+        Name=row.Name??"", Iban=row.Iban??"", Branch=row.Branch??"", Note=row.Note??""
+    };
+    private bool Dirty=>Comparable(_card)!=Comparable(_initial) || ReportsDirty;
     private void Change(StoreCard value)
     {
         if(InputLocked) return;
         _edit++;
+        _validationAttempt=0;
         if(_card?.Manager!=value.Manager || _card?.Keeper!=value.Keeper)
             value=value with{Agreement=null};
         _card=value;
@@ -240,6 +275,8 @@
         if(!RendererInfo.IsInteractive || Nav.Uri==_address) return;
         _address=Nav.Uri;
         var version=++_version;
+        _validationAttempt=0;
+        RefreshNotifications();
         _loading=true;
         _reportVersion++;
         _refreshing=false;
@@ -258,13 +295,14 @@
             var type=card.Type is >0?(await StoreLookup.ReadAsync(Persons,null,actor,new(StoreCatalog.Type,[],[]),"",card.Type,1,default)).SingleOrDefault():null;
             if(version!=_version) return;
             _root=type?.Root;
-            _group=entry.Kind==null?null:int.TryParse(entry.Kind,out var kind) && kind is 1 or 2 or -1 or -2?kind:throw new FormatException("Неизвестная группа складов.");
+            if (entry.Kind!=null && (!int.TryParse(entry.Kind,out var kind) || kind is not (1 or 2 or -1 or -2)))
+                throw new FormatException("Неизвестная группа складов.");
             if(card.Id==0 && card.Type is 1 or 8 && card.Resource==null) card=card with{Resource=_root};
             var reports=await StoreWrite.ReportsAsync(Persons,card,default);
             if(version!=_version) return;
             _conflictingDraft=null;
             _return=delivery;
-            _unknown=_cancel=_done=false;
+            _pendingReturn=_unknown=_done=false;
             _reports=reports;
             _selected=reports.Where(x=>x.Included).Select(x=>x.Id).ToHashSet();
             _card=_initial=card;

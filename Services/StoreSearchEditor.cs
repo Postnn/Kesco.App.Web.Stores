@@ -1,6 +1,5 @@
 using System.Globalization;
 using Clayzor.Lib.Entities.Stores;
-using Clayzor.Lib.Web.Controls.Components.Select;
 using Clayzor.Lib.Web.DBSelect.Stores;
 
 namespace Kesco.App.Web.Stores.Services;
@@ -8,25 +7,20 @@ namespace Kesco.App.Web.Stores.Services;
 internal sealed record StoreMode(int Code,string Label);
 
 /// <summary>Состояние отдельного поля. Границы URL принадлежат входу, а не флажку на форме.</summary>
-internal sealed class StoreCriterion(string key,string label,int initialMode,StoreCatalog? lookup=null,int? clid=null)
+internal sealed class StoreCriterion(string key,string label,int initialMode,StoreCatalog? lookup=null)
 {
     internal string Key => key;
     internal string Label => label;
     internal string Parameter => "StoreSrch"+key;
     internal string Flag => key=="Query" ? key : StoreConditions.Fields[key];
     internal StoreCatalog? Lookup => lookup;
-    internal int? Client => clid;
-    internal bool Applied, Locked, Dirty, Visible;
+    internal bool Applied, Locked, Dirty;
     private readonly int _defaultMode=initialMode;
     internal int Mode=initialMode;
     internal string Value="";
     internal DateTime? Day;
     internal bool InvalidDay;
     internal List<StoreOption> Selected=[];
-    internal StoreSelectDataSource? Source;
-    internal readonly ClaySelectOptions Options=new() { Label=label, Placeholder="Добавить", AutoSelectExactMatch=false,
-        AdvanceFocusOnSelection=false, Clearable=false };
-
     internal bool NeedsValue => key switch
     {
         "Valid"=>Mode!=4, "Query"=>true, _ when lookup!=null=>Mode<=2, _=>Mode<23
@@ -76,35 +70,31 @@ internal sealed class StoreCriterion(string key,string label,int initialMode,Sto
     }
 }
 
-internal sealed class StoreSearchEditor : IDisposable
+internal sealed class StoreSearchEditor
 {
     internal readonly StoreCriterion[] Fields=[
         new("Text","Общий поиск",11),
-        new("Stores","Склады",1,StoreCatalog.Store,75),
+        new("Stores","Склады",1,StoreCatalog.Store),
         new("Valid","Срок действия",0),
         new("Type","Тип склада",1,StoreCatalog.Type),
-        new("Storage","Место хранения",1,StoreCatalog.Storage,26),
+        new("Storage","Место хранения",1,StoreCatalog.Storage),
         new("Name","Название / счёт",11),
         new("Iban","IBAN",11),
-        new("Keeper","Хранитель / банк",1,StoreCatalog.Keeper,15),
-        new("Manager","Распорядитель",1,StoreCatalog.Keeper,16),
+        new("Keeper","Хранитель / банк",1,StoreCatalog.Keeper),
+        new("Manager","Распорядитель",1,StoreCatalog.Keeper),
         new("MngrDpt","Подразделение распорядителя",1,StoreCatalog.Department),
         new("Agrmnt","Договор",1,StoreCatalog.Agreement),
-        new("Rsrc","Ресурс / валюта",1,StoreCatalog.Resource,17),
+        new("Rsrc","Ресурс / валюта",1,StoreCatalog.Resource),
         new("Dprt","Отделение / филиал",11),
         new("Descr","Примечание",11),
-        new("Query","Дополнительные условия",1,null,75)
+        new("Query","Дополнительные условия",1,null)
     ];
     internal StoreCriterion this[string key]=>Fields.Single(x=>x.Key==key);
     internal string Sort="";
-    internal bool SortEdited,VisibilityEdited;
-
     internal void Restore(StoreSearchEntry entry,DateOnly opened)
     {
         var f=entry.Filter;
         Sort=f.Sort;
-        var visible=entry.Conditions.FirstOrDefault(x=>x.Key=="StoreSrchFields")?.Value.Text?
-            .Split([',',' '],StringSplitOptions.RemoveEmptyEntries);
         foreach(var field in Fields)
         {
             var value=entry.Conditions.FirstOrDefault(x=>x.Key==field.Parameter ||
@@ -114,7 +104,6 @@ internal sealed class StoreSearchEditor : IDisposable
             field.Value=value?.Value.Text??"";
             if(int.TryParse(mode?.Value.Text,out var stored) && field.Modes.Any(x=>x.Code==stored))
                 field.Mode=stored;
-            field.Visible=visible==null || visible.Contains(field.Flag,StringComparer.OrdinalIgnoreCase) || field.Key=="Text";
         }
         void Text(string key,StoreText? text)
         {
@@ -206,24 +195,10 @@ internal sealed class StoreSearchEditor : IDisposable
             Text("Dprt",f.Department),Text("Descr",f.Description),ids,Sort);
     }
 
-    internal void SortBy(string key)
-    {
-        var keys=Sort.Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries).ToList();
-        var reverse=keys.Contains(key+" ASC");
-        keys.RemoveAll(x=>x.StartsWith(key+" ",StringComparison.Ordinal));
-        keys.Insert(0,key+(reverse?" DESC":" ASC"));
-        Sort=StorePreferenceSession.Sort(string.Join(", ",keys));
-        SortEdited=true;
-    }
-
     internal string Description()
     {
         var fields=Fields.Where(x=>x.Applied).Select(x=>x.Describe()).ToArray();
         return fields.Length==0?"Все доступные склады":string.Join(" • ",fields);
     }
 
-    public void Dispose()
-    {
-        foreach(var field in Fields) field.Source?.Dispose();
-    }
 }

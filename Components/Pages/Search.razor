@@ -10,6 +10,7 @@
 @using Clayzor.Lib.Web.Controls.Services
 @inject ClayFormWindowService Windows
 @inject IConfiguration Configuration
+@inject IJSRuntime Js
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @inject StoreUserContext Session
@@ -26,161 +27,20 @@
             }
             @if (_ready)
             {
-                @if (_catalogIssue!=null && (_expanded || _editor["Query"].Applied))
+                @if (_catalogIssue!=null)
                 {
                     <MudText Typo="Typo.body2">@_catalogIssue</MudText>
                     <ClayButton Class="store-retry" Icon="@Icons.Material.Filled.Refresh" Text="Повторить загрузку условий" OnClick="LoadChoicesAsync" />
                 }
-                <div class="clay-search-controls">
-                    <div class="clay-search-entry">
-                        <ClayButton Icon="@Icons.Material.Filled.Search" Text="Поиск" OnClick="SearchAsync" Disabled="_loading" />
-                        <div class="clay-search-input" title="@_options.Placeholder" @onkeydown="KeyAsync">
-                            <ClayText @ref="_input" Value="@_text" ValueChanged="ChangeText" Options="_options" />
-                        </div>
-                    </div>
-                    @if(_expanded && _visibility==null)
-                    {
-                        var textField=_editor["Text"];
-                        <div class="store-text-mode" data-condition="Text">
-                            <ClayCheckbox State="textField.Applied" Label="Строка поиска" LabelTitle="Строка поиска"
-                                Disabled="textField.Locked" StateChanged="@(x=>Edit(textField,x==true))" />
-                            <div class="store-mode" title="@textField.Modes.FirstOrDefault(x=>x.Code==textField.Mode)?.Label">
-                                <ClayDropDownList TItem="StoreMode" TValue="int" Items="textField.Modes" Options="_modeOptions"
-                                    Value="textField.Mode" ValueChanged="@((int mode)=>SetMode(textField,mode))"
-                                    ValueSelector="@(item=>item.Code)" TextSelector="@(item=>item.Label)" />
-                            </div>
-                        </div>
-                    }
-                    <div class="store-actions store-commands" aria-label="Условия поиска">
-                        <MudButton StartIcon="@Icons.Material.Filled.Close" Class="store-clear" OnClick="ClearFilters">Очистить</MudButton>
-                        @if (_delivery!=null)
-                        {
-                            <MudButton StartIcon="@Icons.Material.Filled.NoteAdd" Class="store-add" OnClick="@(()=>CardAsync(null))">Создать новый склад</MudButton>
-                        }
-                        <MudButton StartIcon="@Icons.Material.Filled.FilterAlt" Class="store-setup" OnClick="Configure">Настройка</MudButton>
-                        @if (_loaded)
-                        {
-                            <MudButton StartIcon="@Icons.Material.Filled.Sort" Class="store-sort" Disabled="_loading" OnClick="@(()=>_sorting=!_sorting)">Сортировка</MudButton>
-                        }
-                    </div>
-                </div>
-                @if (_visibility != null)
-                {
-                    <section class="store-fields store-visibility" aria-label="Настройка полей">
-                        <strong>Показывать выбранные поля</strong>
-                        @foreach (var field in _editor.Fields)
-                        {
-                            <div data-visibility="@field.Key">
-                                <ClayCheckbox State="@_visibility.Contains(field.Key)" Label="@field.Label" LabelTitle="@field.Label"
-                                    Disabled="@(field.Key=="Text" || field.Locked || field.Applied)"
-                                    StateChanged="@(x=>Visibility(field,x==true))" />
-                            </div>
-                        }
-                        <div class="store-actions">
-                            <ClayButton Class="store-apply" Icon="@Icons.Material.Filled.Check" Text="Применить" OnClick="@(()=>CloseSettings(true))" />
-                            <ClayButton Class="store-cancel" Icon="@Icons.Material.Filled.Close" Text="Отмена" OnClick="@(()=>CloseSettings(false))" />
-                        </div>
-                    </section>
-                }
-                else if (_expanded)
-                {
-                    <section class="store-fields store-criteria" aria-label="Фильтры">
-                        @foreach (var field in _editor.Fields.Where(x=>x.Key!="Text" && (x.Visible || x.Applied || x.Locked)))
-                        {
-                            <div @key="field" data-condition="@field.Key" data-clid="@field.Client" class="store-field">
-                                <ClayCheckbox State="field.Applied" Label="@FilterLabel(field)" LabelTitle="@FilterLabel(field)"
-                                    Disabled="@(field.Locked || (field.Key=="Query" && _catalog?.Configured!=true))"
-                                    StateChanged="@(value=>Edit(field,value==true))" />
-                                @if (field.Locked)
-                                {
-                                    <div class="store-fixed" title="@field.Describe()">@field.Describe() (задано при открытии)</div>
-                                }
-                                else
-                                {
-                                    @if (field.Key!="Query")
-                                    {
-                                        <div class="store-mode" title="@field.Modes.FirstOrDefault(x=>x.Code==field.Mode)?.Label">
-                                            <ClayDropDownList TItem="StoreMode" TValue="int" Items="field.Modes" Options="_modeOptions"
-                                                Value="field.Mode" ValueChanged="@((int mode)=>SetMode(field,mode))"
-                                                ValueSelector="@(item=>item.Code)" TextSelector="@(item=>item.Label)" />
-                                        </div>
-                                    }
-                                    <div class="store-value" title="@(field.NeedsValue && field.Lookup==null && field.Key!="Query"?field.Raw:null)">
-                                        @if (field.Key=="Query")
-                                        {
-                                            @if (_catalog?.Configured!=true)
-                                            {
-                                                <MudText Typo="Typo.body2">Нет проверенного каталога условий.</MudText>
-                                            }
-                                            else if (_catalogLoading)
-                                            {
-                                                <MudProgressLinear Indeterminate="true" aria-label="Загрузка условий" />
-                                            }
-                                            else
-                                            {
-                                                @foreach(var choice in _choices)
-                                                {
-                                                    <div data-query="@choice.Id">
-                                                        <ClayCheckbox Label="@choice.Caption" State="@field.Selected.Any(x=>x.Id==choice.Id)"
-                                                            StateChanged="@(value=>QueryChanged(field,choice,value==true))" />
-                                                    </div>
-                                                }
-                                            }
-                                        }
-                                        else if (field.Key=="Valid" && field.NeedsValue)
-                                        {
-                                            <ClayDatePicker Value="field.Day" ValueChanged="@(day=>DayChanged(field,day))" Options="_dayOptions" />
-                                        }
-                                        else if (field.Lookup!=null && field.NeedsValue)
-                                        {
-                                            @if(field.Key=="Agrmnt" && Documents==null)
-                                            {
-                                                <MudText Typo="Typo.body2">Подбор договоров недоступен без подключения к документам.</MudText>
-                                            }
-                                            else if(field.Source is {} source)
-                                            {
-                                                <ClaySelect TItem="StoreOption" TValue="int?" @key="source" DataSource="source" Options="field.Options"
-                                                    ValueSelector="@(item=>(int?)item.Id)" TextSelector="@(item=>field.Key=="Stores"?item.FullName:item.DisplayName)"
-                                                    SelectedItemChanged="@(item=>SelectItem(field,source,item))" />
-                                            }
-                                        }
-                                        else if (field.NeedsValue)
-                                        {
-                                            <div @onkeydown="KeyAsync">
-                                                <ClayText Value="@field.Value" ValueChanged="@(value=>ValueInput(field,value))" Options="_valueOptions" />
-                                            </div>
-                                        }
-                                    </div>
-                                    @if (field.NeedsValue && field.Selected.Count!=0)
-                                    {
-                                        <div class="store-chips">
-                                            @foreach (var item in field.Selected)
-                                            {
-                                                <div class="store-selection" title="@item.Name">
-                                                    <span>@item.Name</span>
-                                                    <ClayButton Icon="@Icons.Material.Filled.Close" Text="@("Удалить "+item.Name)" OnClick="@(()=>RemoveItem(field,item.Id))" />
-                                                </div>
-                                            }
-                                        </div>
-                                    }
-                                }
-                            </div>
-                        }
-                    </section>
-                }
-
-                <div class="store-search-summary">
-                    @if(_visibility==null)
-                    {
-                        <MudButton Class="store-expand" Color="Color.Primary" aria-expanded="@(_expanded?"true":"false")"
-                            OnClick="ToggleFilters">@(_expanded?"Показать описание условий поиска":"Изменить условия поиска") (@_editor.Fields.Count(x=>x.Applied))</MudButton>
-                    }
-                    @if(_loaded)
-                    {
-                        <div class="store-description" aria-live="polite" title="@_description">@_description</div>
-                    }
-                </div>
                 <div class="store-limits">
+                @if (_loaded && !_actual && _editor.Fields.Any(x=>x.Applied && x.Key!="Text"))
+                {
+                    <div class="store-description">@_editor.Description()</div>
+                }
+                @if (_editor.Sort.Length!=0 && _query.SortColumns.Count==0 && _query.GroupColumns.Count==0)
+                {
+                    <details><summary>Сортировка</summary>@_editor.Sort</details>
+                }
                 @if (_entry.Excluded.Length > 0)
                 {
                     @LimitList("Исключены склады с кодами", _entry.Excluded)
@@ -193,14 +53,14 @@
                 {
                     @LimitList("Коды типов складов", _entry.Types)
                 }
-                @if (EffectiveText is { } activeText)
+                @if (EffectiveText is { Mode: not 11 } activeText)
                 {
                     <details>
                         <summary>Режим — Общий поиск</summary>
                         <div>@activeText.Mode</div>
                     </details>
                 }
-                @foreach (var item in _entry.Conditions.Where(x => x.Applied && !x.Editable &&
+                @foreach (var item in _entry.Conditions.Where(x => x.Applied && !x.Editable && !(_actual && x.Key is "StoreActual" or "StoreSrchValid") &&
                     x.Key is not ("StoreSrchSort" or "StoreSrchFields" or "StoreSrchResults" or "StoreSize") &&
                     !_editor.Fields.Any(field=>field.Dirty && x.Key.StartsWith(field.Parameter,StringComparison.Ordinal)) &&
                     x.Key is not ("StoreSrchTextMode" or "StoreHowSearch" or "StoreSrchChecked") &&
@@ -211,79 +71,68 @@
                         <div style="max-block-size: min(8rem, 15dvh); overflow: auto" tabindex="0">@item.Value.Text</div>
                     </details>
                 }
-                @if (_editor.Sort.Length!=0)
-                {
-                    <details>
-                        <summary>Сортировка</summary>
-                        <div>@_editor.Sort</div>
-                    </details>
-                }
                 </div>
-                @if (_loaded)
-                {
-                    var generation=_result;
-                    @if (_sorting)
-                    {
-                        <div class="store-actions" aria-label="Приоритет сортировки">
-                            @foreach (var item in SortKeys)
-                            {
-                                <MudButton Size="Size.Small" Variant="Variant.Outlined" Disabled="_loading"
-                                    data-sort="@item.Key" OnClick="@(()=>ApplySort(generation,item.Key))">
-                                    @SortLabel(item.Key,item.Label)
-                                </MudButton>
-                            }
-                        </div>
-                    }
-                    <ClayGrid TEntity="StoreDirectoryRow" Options="_grid" Items="_rows" PageNumber="_page"
+                var generation=_result;
+                <form class="store-grid-form" data-search="@_text" @onsubmit="SearchAsync" @onsubmit:preventDefault
+                      @onreset="ClearFilters" @onreset:preventDefault>
+                    <ClayGrid TEntity="object" Options="_grid" @key="_gridKey" Items="_gridRows" AddDisabled="_loading" OnAdd="@(()=>CardAsync(null))"
+                              InitialQuery="_query" ConditionType="Склады" Conditions="_conditions"
+                              OnGroupToggle="@(header=>ToggleGroupAsync(header,generation))" PageNumber="_page"
                               TotalCount="_total" OnQueryChanged="@(query=>PageAsync(query,generation))" Loading="_loading">
+                        <RowActions Context="item">
+                            @if (_delivery!=null && Row(item).Id>0)
+                            {
+                                <MudIconButton Class="store-edit" Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Изменить склад" title="Изменить склад" Disabled="_loading" OnClick="@(()=>CardAsync(Row(item)))" />
+                            }
+                        </RowActions>
                         <ColumnDefs>
-                            <ClayColumnDef ColumnId="1" SqlName="TypeName" DisplayName="Тип склада" />
-                            <ClayColumnDef ColumnId="2" SqlName="Storage" DisplayName="Место хранения" />
-                            <ClayColumnDef ColumnId="3" SqlName="Branch" DisplayName="Отделение/Филиал" />
-                            <ClayColumnDef ColumnId="4" SqlName="Name" DisplayName="Название" />
-                            <ClayColumnDef ColumnId="5" SqlName="Iban" DisplayName="IBAN" />
-                            <ClayColumnDef ColumnId="6" SqlName="Resource" DisplayName="Ресурс/Валюта" />
-                            <ClayColumnDef ColumnId="7" SqlName="Keeper" DisplayName="Хранитель" />
-                            <ClayColumnDef ColumnId="8" SqlName="Manager" DisplayName="Распорядитель" />
-                            <ClayColumnDef ColumnId="9" SqlName="ManagerDepartment" DisplayName="Подразделение распорядителя" />
-                            <ClayColumnDef ColumnId="10" SqlName="Note" DisplayName="Примечание" />
-                            <ClayColumnDef ColumnId="11" SqlName="ValidFrom" DisplayName="Начало действия" />
-                            <ClayColumnDef ColumnId="12" SqlName="ValidThrough" DisplayName="Конец действия" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="1" SqlName="TypeName" DisplayName="Тип склада" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="2" SqlName="Storage" DisplayName="Место хранения" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="3" SqlName="Branch" DisplayName="Отделение/Филиал" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="4" SqlName="Name" DisplayName="Название" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="5" SqlName="Iban" DisplayName="IBAN" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="6" SqlName="Resource" DisplayName="Ресурс/Валюта" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="7" SqlName="Keeper" DisplayName="Хранитель" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="8" SqlName="Manager" DisplayName="Распорядитель" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="9" SqlName="ManagerDepartment" DisplayName="Подразделение распорядителя" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="10" SqlName="Note" DisplayName="Примечание" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="11" SqlName="ValidFrom" DisplayName="Начало действия" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="12" SqlName="ValidThrough" DisplayName="Конец действия" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="13" SqlName="AgreementId" DisplayName="Код договора" />
+                            <ClayColumnDef Groupable="true" Filterable="true" ColumnId="14" SqlName="Id" DisplayName="Код склада" />
                         </ColumnDefs>
                         <Columns>
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="1" TextSelector="@(x=>Caption(x.TypeName,x.TypeId))" />
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="2" TextSelector="@(x=>Caption(x.Storage,x.StorageId))" />
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="3" TextSelector="@(x=>x.Branch)" />
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="4">
+                            <ClayColumn TEntity="object" ColumnId="1" TextSelector="@(x=>Caption(Row(x).TypeName,Row(x).TypeId))" />
+                            <ClayColumn TEntity="object" ColumnId="2" TextSelector="@(x=>Caption(Row(x).Storage,Row(x).StorageId))" />
+                            <ClayColumn TEntity="object" ColumnId="3" TextSelector="@(x=>Row(x).Branch)" />
+                            <ClayColumn TEntity="object" ColumnId="4">
                                 <CellTemplate>
                                     <div class="store-grid-name">
-                                    @if (_delivery!=null && context.Item.Id>0)
+                                    @if (_delivery?.Selection==true && Row(context.Item).Id>0)
                                     {
-                                        <MudIconButton Class="store-edit" Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Изменить склад" title="Изменить склад" Disabled="_loading" OnClick="@(()=>CardAsync(context.Item))" />
-                                        @if (_delivery.Selection)
-                                        {
-                                            <MudIconButton Class="store-pick" Icon="@Icons.Material.Filled.Check" Size="Size.Small" aria-label="Выбрать склад" title="Выбрать склад" Disabled="_loading" OnClick="@(()=>ChooseAsync(context.Item))" />
-                                        }
+                                        <MudIconButton Class="store-pick" Icon="@Icons.Material.Filled.Check" Size="Size.Small" aria-label="Выбрать склад" title="Выбрать склад" Disabled="_loading" OnClick="@(()=>ChooseAsync(Row(context.Item)))" />
                                     }
-                                    <span data-store-id="@context.Item.Id" title="@($"Код {context.Item.Id} — {context.Item.Name}")">@context.Item.Name</span>
+                                    <span data-store-id="@Row(context.Item).Id" title="@($"Код {Row(context.Item).Id} — {Row(context.Item).Name}")">@Row(context.Item).Name</span>
                                     </div>
                                 </CellTemplate>
                             </ClayColumn>
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="5" TextSelector="@(x=>x.Iban)" />
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="6" TextSelector="@(x=>Caption(x.Resource,x.ResourceId))" />
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="7">
-                                <CellTemplate>@Party(context.Item,context.Item.KeeperId,context.Item.Keeper,15)</CellTemplate>
+                            <ClayColumn TEntity="object" ColumnId="5" TextSelector="@(x=>Row(x).Iban)" />
+                            <ClayColumn TEntity="object" ColumnId="6" TextSelector="@(x=>Caption(Row(x).Resource,Row(x).ResourceId))" />
+                            <ClayColumn TEntity="object" ColumnId="7">
+                                <CellTemplate>@Party(Row(context.Item),Row(context.Item).KeeperId,Row(context.Item).Keeper,15)</CellTemplate>
                             </ClayColumn>
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="8">
-                                <CellTemplate>@Party(context.Item,context.Item.ManagerId,context.Item.Manager,16)</CellTemplate>
+                            <ClayColumn TEntity="object" ColumnId="8">
+                                <CellTemplate>@Party(Row(context.Item),Row(context.Item).ManagerId,Row(context.Item).Manager,16)</CellTemplate>
                             </ClayColumn>
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="9" TextSelector="@(x=>Caption(x.ManagerDepartment,x.ManagerDepartmentId))" />
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="10" TextSelector="@(x=>x.Note)" />
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="11" TextSelector="@(x=>Date(x.ValidFrom))" />
-                            <ClayColumn TEntity="StoreDirectoryRow" ColumnId="12" TextSelector="@(x=>Date(x.ValidThrough))" />
+                            <ClayColumn TEntity="object" ColumnId="9" TextSelector="@(x=>Caption(Row(x).ManagerDepartment,Row(x).ManagerDepartmentId))" />
+                            <ClayColumn TEntity="object" ColumnId="10" TextSelector="@(x=>Row(x).Note)" />
+                            <ClayColumn TEntity="object" ColumnId="11" TextSelector="@(x=>Date(Row(x).ValidFrom))" />
+                            <ClayColumn TEntity="object" ColumnId="12" TextSelector="@(x=>Date(Row(x).ValidThrough))" />
+                            <ClayColumn TEntity="object" ColumnId="13" TextSelector="@(x=>Row(x).AgreementId?.ToString())" />
+                            <ClayColumn TEntity="object" ColumnId="14" TextSelector="@(x=>Row(x).Id.ToString())" />
                         </Columns>
                     </ClayGrid>
-                }
+                </form>
 
             }
             @if (_loading)
@@ -295,13 +144,6 @@
 </ClaySearchPage>
 
 @code {
-    private static string FilterLabel(StoreCriterion field)=>field.Key switch
-    {
-        "Valid"=>"Действует", "Name"=>"Название/Номер счёта",
-        "Keeper"=>"Хранитель/Банк", "Rsrc"=>"Ресурс/Валюта", "Dprt"=>"Отделение/Филиал",
-        _=>field.Label
-    };
-
     private RenderFragment Party(StoreDirectoryRow row,int? id,string? name,int client) => @<span title="@Caption(name,id)">
         @if (id is >0 && !string.IsNullOrWhiteSpace(name) && Configuration["URI_person_form"] is {Length:>0})
         {
@@ -328,9 +170,23 @@
         }
     </div>;
 
-    private readonly ClayTextOptions _options = new() { Label = "Поиск", Placeholder = "Склад, IBAN, филиал, примечание или код", MaxLength = 255 };
+    private int _gridKey, _focusedKey;
+
+    /// <inheritdoc/>
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_ready || _focusedKey == _gridKey) return;
+        _focusedKey = _gridKey;
+        try { await Js.InvokeVoidAsync("storesWindow.focusSearch"); }
+        catch (JSDisconnectedException) { }
+    }
+
     private readonly ClayGridOptions _grid = new() { Id = "stores-search", Class = "clay-search-embedded",
-        PageSize = 50, ShowTotalWhenPagerHidden = true, ShowToolbar = false, ShowAddButton = false, AllowSorting = false, EnableValueFilter = false,
+        PageSize = 50, ShowTotalWhenPagerHidden = false, ShowTitle = false, AddTooltip = "Создать новый склад", EnableValueFilter = false,
+        FilterTrayExpandedByDefault = true, ColumnMenuMode = ColumnMenuMode.Always,
+        SelectVisible = true, ShowPrint = true, ShowExcel = true,
+        FilterColumnTypes = new Dictionary<string,ColumnType> { ["ValidFrom"]=ColumnType.Date, ["ValidThrough"]=ColumnType.Date,
+            ["AgreementId"]=ColumnType.Number, ["Id"]=ColumnType.Number },
         FillAvailableHeight = true, EmptyText = "Склады не найдены" };
     private CancellationTokenSource? _read;
     private StorePreferenceSession? _preferences;
@@ -341,7 +197,7 @@
     private StoreText? EffectiveText => !_editor["Text"].Dirty ? _entry.Filter.Text :
         !_editor["Text"].Applied ? null : new(_editor["Text"].Mode,_text??"");
     private int _acceptedSize;
-    private StoreDirectoryRow[] _rows = [];
+    private object[] _rows = [];
     private string? _text, _issue;
     private StoreSearchEntry _entry = new("", 0, [], null, []);
     private int _page = 1, _total, _revision;
@@ -415,9 +271,17 @@
             _localClear = false;
             _acceptedText = _entry.Filter.Text;
             _acceptedSize = _grid.PageSize = _entry.PageSize;
-            _text = _entry.Search;
+            _grid.ShowTotalWhenPagerHidden = false;
+            _grid.EmptyText = "";
+            _grid.ShowAddButton = _delivery!=null;
+            _grid.InitialSearchText = _text = _entry.Search;
+            _gridKey++;
+            _gridRows=[];
+            _rows=[];
+            _total=0;
+            _page=1;
             _ready = true;
-            if (_entry.Filter.Query!=null) await LoadChoicesAsync();
+            if (_catalog.Configured) await LoadChoicesAsync();
         }
         catch (Exception ex) when (ex is FormatException or UnauthorizedAccessException)
         {
@@ -466,18 +330,25 @@
 
     private void ChangeText(string? value)
     {
-        if (!_ready || _text == value) return;
+        if (!_ready || _editor["Text"].Locked || _text == value) return;
         _text = value;
         var field=_editor["Text"];
         field.Value=value??"";
         if(field.Mode is 23 or 24) field.Mode=11;
-        Edit(field,field.Value.Length>0);
+        field.Applied=field.Value.Length>0;
+        field.Dirty=true;
+        InvalidateResult();
     }
 
-    private Task KeyAsync(KeyboardEventArgs args) => args is { Key:"Enter", Repeat:false, AltKey:false, CtrlKey:false, ShiftKey:false, MetaKey:false }
-        ? SearchAsync() : Task.CompletedTask;
     private Task SearchAsync() => _loading ? Task.CompletedTask : ReadAsync(1, _grid.PageSize);
-    private Task PageAsync(ClayDataQuery query,int result) => !_loaded || result!=_result ? Task.CompletedTask : ReadAsync(query.PageNumber, query.PageSize);
+    private Task PageAsync(ClayDataQuery query,int result)
+    {
+        if (!_ready || result!=_result) return Task.CompletedTask;
+        if (query.SearchText!=null || !string.IsNullOrEmpty(_text)) ChangeText(query.SearchText ?? "");
+        if (_query.GroupColumns.SequenceEqual(query.GroupColumns)) query.ExpandedGroups = _query.ExpandedGroups;
+        _query = query;
+        return ReadAsync(query.PageNumber, query.PageSize);
+    }
 
     private async Task ReadAsync(int page, int size)
     {
@@ -499,25 +370,21 @@
             if (revision != _revision) return;
             // Смена размера в гриде может опередить завершение предыдущего чтения.
             var filter = _editor.Build(_entry,EffectiveText);
-            var description = _editor.Description();
-            if (_entry.Excluded.Length>0) description += " • Исключены: "+string.Join(", ",_entry.Excluded);
-            var rows = await StoreDirectoryRow.ReadSearchPageAsync(Persons, actor, page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter, _catalog);
+            if (_actual) filter = filter with { Valid = null };
+            var result = await LoadGridAsync(actor,filter,page,size,token);
             if (revision != _revision) return;
-            if (page > 1 && rows.Length == 0)
+            if (page > 1 && result.Items.Length == 0)
             {
-                // COUNT(*) OVER возвращается только вместе со строкой существующей страницы.
-                page = 1;
-                rows = await StoreDirectoryRow.ReadSearchPageAsync(Persons, actor, page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter, _catalog);
+                result = await LoadGridAsync(actor,filter,page=1,size,token);
                 if (revision != _revision) return;
-                // Один переход по новому COUNT. При повторном сокращении не показываем чужую страницу.
-                if (rows.FirstOrDefault()?.Total is int count && count > size)
+                if (result.Total > size)
                 {
-                    page = 1 + (count - 1) / size;
-                    rows = await StoreDirectoryRow.ReadSearchPageAsync(Persons, actor, page, size, _entry.Excluded, _entry.Kind, _entry.Types, token, filter, _catalog);
+                    page = 1 + (result.Total - 1) / size;
+                    result = await LoadGridAsync(actor,filter,page,size,token);
                     if (revision != _revision) return;
-                    if (rows.Length == 0)
+                    if (result.Items.Length == 0)
                     {
-                        _loaded = false;
+                        InvalidateResult();
                         _issue = "Список снова изменился. Повторите поиск.";
                         return;
                     }
@@ -528,15 +395,17 @@
             if (revision != _revision) return;
             await Session.RequireAsync();
             if (revision != _revision || Session.CurrentUser != actor) return;
-            _description=description;
             _result++;
-            _rows = rows;
-            _total = rows.FirstOrDefault()?.Total ?? 0;
+            _rows = result.Items;
+            _gridRows = _rows.Select(x=>x is StoreDirectoryRow row ? new GridDetail(row) : x).ToArray();
+            _total = result.Total;
+            _grid.ShowTotalWhenPagerHidden = true;
+            _grid.EmptyText = "Склады не найдены";
             _grid.PageSize = size;
             _page = page;
             _loaded = true;
             if (_preferences is {} preferences && (!_saving.IsCompleted || _acceptedText != filter.Text || _acceptedSize != size || _localClear ||
-                _editor.Fields.Any(x=>x.Dirty && x.Key!="Text") || _editor.SortEdited || _editor.VisibilityEdited))
+                _editor.Fields.Any(x=>x.Dirty && x.Key!="Text")))
             {
                 var previous = _saving;
                 _saving = SavePreferencesAsync(previous,preferences,revision,size,filter.Text);
@@ -548,13 +417,13 @@
         catch (SqlException)
         {
             if (revision != _revision) return;
-            _loaded = false;
+            InvalidateResult();
             if (_entry.Filter.Query != null || _editor["Query"].Applied) _issue="Не удалось проверить условия или получить склады. Повторите поиск.";
         }
         catch (FormatException error)
         {
             if (revision != _revision) return;
-            _loaded = false;
+            InvalidateResult();
             _issue = error.Message;
         }
         finally
@@ -603,9 +472,6 @@
                 foreach(var field in changes.Where(x=>!x.Applied)) QueueField(field);
             }
         }
-        if(_editor.SortEdited) writes.Add(("StoreSrchSort",_editor.Sort));
-        if(_editor.VisibilityEdited)
-            writes.Add(("StoreSrchFields",string.Join(",",_editor.Fields.Where(x=>x.Visible).Select(x=>x.Flag))));
         if (_acceptedSize != size) writes.Add(("StoreSrchResults",size.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         try
         {
@@ -647,7 +513,6 @@
     public void Dispose()
     {
         _disposed = true;
-        _editor.Dispose();
         Navigation.LocationChanged -= LocationChanged;
         _revision++;
         _read?.Cancel();

@@ -1,6 +1,19 @@
 window.storesWindow=(()=>{
     let delivered=false;
     return {
+        focusSearch() {
+            const field=document.querySelector("#stores-search .clay-grid-search input");
+            if (!field) return;
+            if (document.activeElement===document.body) field.focus({preventScroll:true});
+            // При наличии поля номера страницы Enter должен отправлять только запрос поиска.
+            field.addEventListener("keydown", event => {
+                if (event.key!=="Enter" || event.isComposing) return;
+                event.preventDefault();
+                // Изменённый текст ClayGrid отправит сам после паузы.
+                if (!event.repeat && field.form && field.value===(field.form.dataset.search ?? ""))
+                    field.form.requestSubmit();
+            });
+        },
         send(callback,value,label,control,multiReturn) {
             if(delivered || !window.opener || window.opener.closed) return false;
             if(callback) {
