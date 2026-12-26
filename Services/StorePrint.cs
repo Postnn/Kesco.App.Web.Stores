@@ -101,7 +101,8 @@ public sealed class StorePrint(StoreRequisites source)
         }
         if(Sign)
         {
-            if(Signer is not >0 || !fresh.Signers.Any(x=>x.Id==Signer) || !source.Signers.Any(x=>x.Id==Signer))
+            if(Signer is not >0 || source.Signers.Where(x=>x.Id==Signer).ToArray() is not [var selected] ||
+                fresh.Signers.Where(x=>x.Id==Signer).ToArray() is not [var current] || current!=selected)
                 throw new FormatException("Выберите действующего подписанта.");
             args["sign1"]=Signer.ToString();
         }

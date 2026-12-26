@@ -5,13 +5,15 @@ namespace Kesco.App.Web.Stores.Services;
 /// <summary>Только создание принимает предзаполнение из формы поиска.</summary>
 public static class StoreCardInput
 {
+    internal static bool CanExport(string? root)=>Uri.TryCreate(root,UriKind.Absolute,out var uri) &&
+        uri.Scheme is "http" or "https" && uri.UserInfo=="" && uri.Query=="" && uri.Fragment=="";
+
     /// <summary>Адрес экспорта для подтверждённого кода.</summary>
     public static string Export(string? root,StoreCard row)
     {
-        if(row.Id<=0 || !Uri.TryCreate(root?.TrimEnd('/')+"/",UriKind.Absolute,out var uri) ||
-           uri.Scheme is not ("http" or "https") || uri.UserInfo!="")
+        if(row.Id<=0 || !CanExport(root))
             throw new FormatException("Не задан адрес экспорта 1С.");
-        return new Uri(uri,"1sdirectory.ashx?id="+row.Id+"&DirOU=2&Dir1S="+(row.Type>20?"14,66":"3")).AbsoluteUri;
+        return new Uri(new Uri(root!.TrimEnd('/')+"/"),"1sdirectory.ashx?id="+row.Id+"&DirOU=2&Dir1S="+(row.Type>20?"14,66":"3")).AbsoluteUri;
     }
 
     /// <summary>Сначала проверяем id. Пустая конечная дата новой карточки наследует начало.</summary>

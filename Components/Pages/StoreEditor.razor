@@ -12,22 +12,26 @@
 @implements IAsyncDisposable
 
 <PageTitle>@Title @(Dirty?"*":"")</PageTitle>
-<NavigationLock ConfirmExternalNavigation="Dirty" />
+<NavigationLock ConfirmExternalNavigation="@(Dirty || _lateInput)" />
 @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
 <ClayEntityForm Options="_formOptions" Loading="_loading" LoadingText="Загрузка склада…" Changed="@(_card is {Id:>0} c?new ClayChangeInfo(c.Editor,null,c.Stamp):null)">
     <Toolbar>
         @if (_card!=null)
         {
             <ClayEditorToolbar @key="_version" Modified="Dirty" IsNew="@(_card.Id==0)"
-                SaveBlocked="@(_saving || !Writable)" ResetBlocked="_unknown"
-                SaveAsync="SaveAsync" OnSavedClose="CompleteAsync" OnDiscardClose="CloseAsync"
+                SaveBlocked="@(_saving || !Writable)" ResetBlocked="@(_unknown || _cleanupPending)"
+                OnCommit="CommitAsync" OnDiscardClose="CloseAsync"
                 OnReload="ResetAsync" OnRefreshNotifications="RefreshFieldNotifications" ReadStateAsync="ReadEditorStateAsync">
                 <BeforeRefresh>
                     @if (_pendingReturn && !Dirty)
                     {
                         <ClayToolbarButton Options="_retryReturn" Disabled="_saving" OnClick="CompleteAsync" />
                     }
-                    <ClayToolbarButton Options="_exportOptions" Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="ExportAsync" />
+                    @if(_cleanupPending)
+                    {
+                        <ClayToolbarButton Options="_retryCleanup" Disabled="_saving" OnClick="RetryCleanupAsync" />
+                    }
+                    <ClayToolbarButton Options="@(StoreCardInput.CanExport(ExportRoot)?_exportOptions:_exportUnavailable)" Disabled="@(!StoreCardInput.CanExport(ExportRoot) || _cleanupPending || _conflictingDraft!=null || _saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="ExportAsync" />
                 </BeforeRefresh>
             </ClayEditorToolbar>
         }
@@ -157,6 +161,9 @@
 
     private readonly ClayEntityFormOptions _formOptions = new() { Class = "store-card-form", MaxWidth = "100%" };
     private readonly ClayToolbarButtonOptions _retryReturn = new() { Text="Повторить возврат", Icon=Icons.Material.Filled.Reply, Title="Вернуть сохранённый склад без повторной записи" };
+    private string? ExportRoot=>Services.GetRequiredService<IConfiguration>()["URI_export"];
+    private readonly ClayToolbarButtonOptions _retryCleanup=new(){Text="Повторить очистку",Title="Повторить очистку черновика без записи склада",Icon=Icons.Material.Filled.Refresh};
+    private readonly ClayToolbarButtonOptions _exportUnavailable=new(){Text="Экспорт в 1С",Icon=Icons.Material.Filled.FileUpload,Title="Не задан адрес экспорта 1С."};
     private readonly ClayToolbarButtonOptions _exportOptions = new() { Text = "Экспорт в 1С", Icon = Icons.Material.Filled.FileUpload, Title = "Экспортировать склад в 1С" };
     private readonly ClayDatePickerOptions _fromOptions=new(){Label="с",LabelPlacement=ClayLabelPlacement.Left};
     private readonly ClayDatePickerOptions _throughOptions=new(){Label="по",LabelPlacement=ClayLabelPlacement.Left};
@@ -180,6 +187,7 @@
     {
         Name=row.Name??"", Iban=row.Iban??"", Branch=row.Branch??"", Note=row.Note??""
     };
+    private bool _lateInput;
     private bool Dirty=>Comparable(_card)!=Comparable(_initial) || ReportsDirty;
     private void Change(StoreCard value)
     {
@@ -273,6 +281,7 @@
     protected override async Task OnParametersSetAsync()
     {
         if(!RendererInfo.IsInteractive || Nav.Uri==_address) return;
+        _cleanupPending=_rebindPending=_lateInput=false;
         _address=Nav.Uri;
         var version=++_version;
         _validationAttempt=0;

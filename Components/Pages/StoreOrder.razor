@@ -14,7 +14,7 @@
 @implements IDisposable
 
 <PageTitle>Планирование отчёта по складам</PageTitle>
-<NavigationLock ConfirmExternalNavigation="PlanModified" />
+<NavigationLock ConfirmExternalNavigation="@(PlanModified || _unknown)" OnBeforeInternalNavigation="ProtectPlan" />
 <ClayEntityForm Options="_formOptions" Loading="_busy">
     <Toolbar>
         <ClayEditorToolbar Modified="PlanModified" SaveBlocked="@(!CanSave || Locked || _plan?.Dirty!=true)"
@@ -149,21 +149,84 @@
     protected override async Task OnInitializedAsync()
     {
         if(!RendererInfo.IsInteractive) return;
+        Nav.LocationChanged+=RouteChanged;
+        await OpenPlanAsync();
+    }
+
+    private string? _address;
+    private StoreOrderEntry? _entry;
+    private bool SamePlan(string address)
+    {
+        if(_entry==null) return false;
+        var path=Nav.ToBaseRelativePath(address).Split('?','#')[0];
+        if(!path.Equals("StoreOrder",StringComparison.OrdinalIgnoreCase) &&
+           !path.Equals("StoreOrder.aspx",StringComparison.OrdinalIgnoreCase)) return false;
         try
         {
-            var entry=StoreOrderEntry.Parse(new Uri(Nav.Uri));
+            var next=StoreOrderEntry.Parse(new Uri(address));
+            return next.ReportId==_entry.ReportId && next.ClientId==_entry.ClientId &&
+                next.Selected.SequenceEqual(_entry.Selected);
+        }
+        catch(FormatException){return false;}
+    }
+
+    private void ProtectPlan(Microsoft.AspNetCore.Components.Routing.LocationChangingContext context)
+    {
+        if((PlanModified || _unknown || _busy) && !SamePlan(context.TargetLocation))
+        {
+            context.PreventNavigation();
+            _error="Завершите работу с текущим планом перед переходом.";
+            StateHasChanged();
+        }
+    }
+    private void RouteChanged(object? sender,Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs args)
+    {
+        if(args.Location==_address || args.Location!=Nav.Uri || SamePlan(args.Location)) return;
+        _=InvokeAsync(async ()=>
+        {
+            if(args.Location!=Nav.Uri || _address==null) return;
+            var path=Nav.ToBaseRelativePath(args.Location).Split('?','#')[0];
+            if(!path.Equals("StoreOrder",StringComparison.OrdinalIgnoreCase) &&
+               !path.Equals("StoreOrder.aspx",StringComparison.OrdinalIgnoreCase)) return;
+            var opening=OpenPlanAsync();
+            StateHasChanged();
+            await opening;
+            if(_address==args.Location) StateHasChanged();
+        });
+    }
+
+    private async Task OpenPlanAsync()
+    {
+        var version=++_version;
+        _address=Nav.Uri;
+        _plan=null;
+        _choices=[];
+        _target="";
+        _pending=null;
+        _unknown=_confirm=_drag=false;
+        _error=null;
+        _busy=true;
+        try
+        {
+            _entry=null;
+            var entry=_entry=StoreOrderEntry.Parse(new Uri(_address));
             var actor=await Session.RequireAsync();
-            _choices=await StorePlanData.ChoicesAsync(Persons,default);
+            if(version!=_version) return;
+            var choices=await StorePlanData.ChoicesAsync(Persons,default);
+            if(version!=_version) return;
+            _choices=choices;
             var report=entry.ReportId;
             if(report==null)
             {
                 var prefs=Session.Preferences();
                 await prefs.OpenAsync(new(actor.Id,entry.ClientId,false));
+                if(version!=_version) return;
                 if(int.TryParse(prefs.Values.GetValueOrDefault("StoreRprtType"),out int saved) && _choices.Any(x=>x.Id==saved)) report=saved;
             }
             if(report!=null) await Load(report.Value,entry.Selected);
         }
-        catch(Exception){_error="Невозможно открыть отчёт.";}
+        catch(Exception){if(version==_version)_error="Невозможно открыть отчёт.";}
+        finally {if(version==_version)_busy=false;}
     }
 
     private RenderFragment Party(StorePlan plan,StorePosition row,bool keeper) => @<span>
@@ -240,7 +303,7 @@
             _target="";
             _error=null;
         }
-        catch(Exception){_error="Отчёт недоступен. Исходный план сохранён.";}
+        catch(Exception){if(version==_version)_error="Отчёт недоступен. Исходный план сохранён.";}
         finally {if(version==_version)_busy=false;}
     }
     private readonly ClayToolbarButtonOptions _closePlan=new(){Text="Закрыть",Title="Закрыть",Icon=Icons.Material.Filled.ExitToApp};
@@ -255,6 +318,7 @@
         try
         {
             var actor=await Session.RequireAsync();
+            if(version!=_version) return;
             var saved=await StorePlanData.SaveAsync(Persons,Access!,actor,_plan,default);
             if(version!=_version)return;
             _plan=saved;
@@ -263,10 +327,15 @@
             else if(close) await JS.InvokeVoidAsync("storesWindow.close");
             else await Load(saved.Report,saved.Selected.ToArray());
         }
-        catch(StoreCommitUnknownException ex){_error=ex.Message;_unknown=true;}
-        catch(Exception){_error="План не сохранён. Проверьте права и актуальность состава.";}
+        catch(StoreCommitUnknownException ex){if(version!=_version)return;_error=ex.Message;_unknown=true;}
+        catch(Exception){if(version==_version)_error="План не сохранён. Проверьте права и актуальность состава.";}
         finally {if(version==_version)_busy=false;}
     }
     /// <inheritdoc/>
-    public void Dispose()=>_version++;
+    public void Dispose()
+    {
+        Nav.LocationChanged-=RouteChanged;
+        _address=null;
+        _version++;
+    }
 }

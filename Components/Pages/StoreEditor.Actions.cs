@@ -20,7 +20,8 @@ public partial class StoreEditor
     private Task _draftWrite=Task.CompletedTask;
     private sealed record Snapshot(StoreCard Card,int[] Reports,StoreCard? Original=null,int[]? Visible=null,int[]? Included=null);
     private Snapshot? _conflictingDraft;
-    private bool Writable=>_conflictingDraft==null && !_refreshing && !_unknown && !_done;
+    private bool _cleanupPending,_rebindPending,_returnAfterCleanup;
+    private bool Writable=>!_cleanupPending && _conflictingDraft==null && !_refreshing && !_unknown && !_done;
     private bool ReportsDirty=>!_selected.SetEquals(_reports.Where(x=>x.Included).Select(x=>x.Id));
 
     private void SelectReport(StoreReport report,bool on)
@@ -72,7 +73,7 @@ public partial class StoreEditor
             catch(Exception){_unknown=true;_error="Черновик недоступен. Команды записи заблокированы.";StateHasChanged();}
             return;
         }
-        if(_card==null || _draft==null || _draftEdit==_edit || _done || _saving) return;
+        if(_cleanupPending || _card==null || _draft==null || _draftEdit==_edit || _done || _saving) return;
         _draftEdit=_edit;
         var owner=_draft;
         // Даже после правок в конфликтующем окне не подменяем старую базу свежей.
@@ -138,7 +139,7 @@ public partial class StoreEditor
             await _draftWrite;
             var state=draft==null ? null : await draft.ReadEditorCloseStateAsync();
             if (version!=_version || edit!=_edit || inputRevision!=_inputRevision || draft!=_draft || _saving || _done) return null;
-            return new(Dirty || state?.HasRaw==true || _conflictingDraft!=null ||
+            return new(Dirty || _lateInput || state?.HasRaw==true || _conflictingDraft!=null ||
                 _fields?.Errors.Length>0 || _unknown,version,edit,state?.Revision,_inputRevision);
         }
         catch (Exception)
@@ -154,7 +155,7 @@ public partial class StoreEditor
 
     private async Task ResetAsync()
     {
-        if(_saving || _unknown || _card==null) return;
+        if(_saving || _cleanupPending || _unknown || _card==null) return;
         var version=_version;
         var edit=_edit;
         var inputRevision=_inputRevision;
@@ -173,6 +174,7 @@ public partial class StoreEditor
             _reports=reports;
             _selected=reports.Where(x=>x.Included).Select(x=>x.Id).ToHashSet();
             _conflictingDraft=null;
+            _lateInput=false;
             _card=_initial=fresh;
             _validationAttempt=0;
             _reload++;
@@ -193,11 +195,20 @@ public partial class StoreEditor
         finally {_saving=false;}
     }
 
-    private async Task<bool> SaveAsync()
+    private async Task CommitAsync(bool close)
     {
-        if(!Dirty || _conflictingDraft!=null || _saving || _refreshing || _done || _unknown || _card==null || _initial==null) return false;
+        if(!await SaveAsync(close)) return;
+        if(close) await CompleteAsync();
+        else await ResetAsync();
+    }
+
+    private async Task<bool> SaveAsync(bool close=false)
+    {
+        if(!Dirty || _cleanupPending || _conflictingDraft!=null || _saving || _refreshing || _done || _unknown || _card==null || _initial==null) return false;
         var version=_version;
         var edit=_edit;
+        var inputRevision=_inputRevision;
+        bool Unchanged()=>version==_version && edit==_edit && inputRevision==_inputRevision;
         var input=_card;
         var reports=_reports;
         var selected=_selected.ToArray();
@@ -221,11 +232,11 @@ public partial class StoreEditor
                 if(!_fields.IsValid) throw new FormatException("Исправьте ошибки ввода перед отправкой.");
             }
             var actor=await Session.RequireAsync();
-            if(version!=_version || edit!=_edit) return false;
+            if(!Unchanged()) return false;
             if(Dirty || input.Id==0)
             {
                 if(_draft!=null) await _draft.EnsureCommandAllowedAsync();
-                if(version!=_version || edit!=_edit) return false;
+                if(!Unchanged()) return false;
                 if(input.Agreement is >0)
                 {
                     var docs=Services.GetKeyedService<Clayzor.Lib.DALC.DbManager>("DS_doc");
@@ -235,12 +246,13 @@ public partial class StoreEditor
                     if(roles.Other || roles.First.HasValue && roles.First!=input.Keeper ||
                         roles.Second.HasValue && roles.Second!=input.Manager)
                         throw new FormatException("Участники договора изменились.");
-                    if(version!=_version || edit!=_edit) return false;
+                    if(!Unchanged()) return false;
                 }
                 var saved=await StoreWrite.SaveCardAsync(Persons,actor,_initial,input,_root,reports,
                     reports.Length==0?null:selected,default);
                 if(version!=_version) return false;
                 _pendingReturn=false;
+                _lateInput=false;
                 _initial=saved;
                 BindPresence(saved.Id,actor.Id);
                 // Обновление панели могло завершиться во время Apply. Подтверждаем только отправленную разницу.
@@ -252,20 +264,33 @@ public partial class StoreEditor
                     _address=Nav.GetUriWithQueryParameter("id",saved.Id);
                     Nav.NavigateTo(_address,replace:true);
                 }
-                await _draftWrite;
-                if(_draft is {} previous)
+                _rebindPending=input.Id==0 && _draft!=null;
+                try
                 {
-                    if(input.Id==0)
-                    {
-                        _draft=null;
-                        await previous.DiscardAsync();
-                        await RebindDraftAsync(actor.Id,false);
-                    }
-                    if(edit==_edit && _draft!=null) await _draft.SaveTypedAsync("");
-                    else _draftEdit=-1;
+                    await _draftWrite;
+                    if(version!=_version) return false;
+                    await FinishDraftAsync(actor.Id,version,edit,inputRevision);
+                }
+                catch(Exception)
+                {
+                    if(version!=_version) return false;
+                    _draftWrite=Task.CompletedTask;
+                    _cleanupPending=true;
+                    _lateInput=edit==_edit && inputRevision!=_inputRevision;
+                    _returnAfterCleanup=close && _return?.Selection==true && !_lateInput && !Dirty;
+                    _error="Склад сохранён. Не удалось завершить очистку черновика. Повторите только очистку.";
+                    return false;
                 }
             }
-            if(version!=_version || edit!=_edit || _card==null) return false;
+            if(!Unchanged() || _card==null)
+            {
+                if(version==_version && edit==_edit)
+                {
+                    _lateInput=true;
+                    _error="Склад сохранён. Завершите новый ввод перед продолжением.";
+                }
+                return false;
+            }
             return true;
         }
         catch(StoreCommitUnknownException ex){_unknown=true;_error=ex.Message;}
@@ -276,13 +301,66 @@ public partial class StoreEditor
         return false;
     }
 
+    private async Task FinishDraftAsync(int actor,long version,long edit,long input)
+    {
+        if(_rebindPending)
+        {
+            if(_draft is {} previous)
+            {
+                // Убираем сохранённый снимок до одноразового discard. После потери ACK
+                // клиентская регистрация уже закрыта и больше не принимает команды.
+                await previous.SaveTypedAsync("");
+                if(version!=_version) return;
+                await previous.DiscardScopeAsync("main");
+                if(version!=_version) return;
+                _draft=null;
+                try { await previous.DiscardAsync(); }
+                catch
+                {
+                    try { await previous.ReleaseAsync(); }
+                    catch(JSException) { /* JS уже освободил регистрацию. */ }
+                    throw;
+                }
+            }
+            if(version!=_version) return;
+            await RebindDraftAsync(actor,false);
+            if(version!=_version) return;
+            _rebindPending=false;
+        }
+        if(_draft==null) return;
+        if(edit==_edit && input==_inputRevision && !Dirty) await _draft.SaveTypedAsync("");
+        else _draftEdit=-1;
+    }
+
+    private async Task RetryCleanupAsync()
+    {
+        if(!_cleanupPending || _saving || _card==null) return;
+        var version=_version;
+        _saving=true;
+        try
+        {
+            var actor=await Session.RequireAsync();
+            if(version!=_version)return;
+            await FinishDraftAsync(actor.Id,version,_edit,_inputRevision);
+            if(version!=_version)return;
+            _cleanupPending=false;
+            _pendingReturn=_returnAfterCleanup && !Dirty && !_lateInput;
+            _error=null;
+        }
+        catch(Exception)
+        {
+            if(version==_version)_error="Склад сохранён. Повторная очистка черновика не удалась.";
+        }
+        finally { _saving=false; }
+    }
+
     private async Task ExportAsync()
     {
-        if (_card is not {Id:>0} || _saving || _unknown || _done || _conflictingDraft!=null) return;
+        if (!StoreCardInput.CanExport(ExportRoot) || _cleanupPending || _card is not {Id:>0} || _saving || _unknown || _done || _conflictingDraft!=null) return;
         try
         {
             if (Dirty && !await SaveAsync()) return;
-            var url=StoreCardInput.Export(Services.GetRequiredService<IConfiguration>()["URI_export"],_card);
+            var url=StoreCardInput.Export(ExportRoot,_card);
             if(!await Services.GetRequiredService<ClayFormWindowService>().OpenAsync(url,"store-export",default))
                 _error="Окно экспорта заблокировано.";
         }
@@ -301,7 +379,7 @@ public partial class StoreEditor
             _sending=true;
             StateHasChanged();
             var delivered=_return?.Selection!=true || await _return.SendAsync(_card.Id,_card.Caption,true);
-            if(version!=_version || edit!=_edit) return;
+            if(version!=_version || edit!=_edit || inputRevision!=_inputRevision) return;
             if(!delivered)
             {
                 _pendingReturn=true;
