@@ -17,15 +17,13 @@
 <NavigationLock ConfirmExternalNavigation="@(_plan?.Dirty==true)" />
 <ClayEntityForm Options="_formOptions" Loading="_busy">
     <Toolbar>
-        <ClayToolbar>
-            <MudButton StartIcon="@Icons.Material.Filled.Check" Disabled="@(!CanSave)" OnClick="@(()=>Save(true))">ОК</MudButton>
-            <MudButton StartIcon="@Icons.Material.Filled.Save" Disabled="@(!CanSave)" OnClick="@(()=>Save(false))">Сохранить</MudButton>
-            @if(_plan is {} opened)
-            {
-                <MudButton StartIcon="@Icons.Material.Filled.Close" Disabled="Locked" OnClick="@(()=>Load(opened.Report,[]))">Отмена</MudButton>
-            }
-            <MudButton StartIcon="@Icons.Material.Filled.ExitToApp" Disabled="Locked" OnClick="@(()=>Request(0))">Закрыть</MudButton>
-        </ClayToolbar>
+        <ClayEditorToolbar Modified="@(_plan?.Dirty==true)" SaveBlocked="@(!CanSave || Locked)"
+            OnCommit="Save" OnReload="ReloadPlanAsync" OnRefreshNotifications="StateHasChanged"
+            ResetBlocked="@(_unknown || Locked)" OnDiscardClose="ClosePlanAsync" Revision="@((_version, _pending, _plan?.Dirty))">
+            <AfterCancel>
+                <ClayToolbarButton Options="_closePlan" Disabled="Locked" OnClick="@(()=>Request(0))" />
+            </AfterCancel>
+        </ClayEditorToolbar>
     </Toolbar>
     <ChildContent>
         <MudText Typo="Typo.h6">Планирование отчёта по складам</MudText>
@@ -233,6 +231,10 @@
         catch(Exception){_error="Отчёт недоступен. Исходный план сохранён.";}
         finally {if(version==_version)_busy=false;}
     }
+    private readonly ClayToolbarButtonOptions _closePlan=new(){Text="Закрыть",Title="Закрыть",Icon=Icons.Material.Filled.ExitToApp};
+    private Task ClosePlanAsync()=>Locked ? Task.CompletedTask : Load(0,[]);
+    private Task ReloadPlanAsync()=>Locked || _plan==null ? Task.CompletedTask : Load(_plan.Report,_plan.Selected.ToArray());
+
     private async Task Save(bool close)
     {
         if(!CanSave || _plan==null) return;
@@ -247,6 +249,7 @@
             _error=null;
             if(_pending is {} next) await Load(next,[]);
             else if(close) await JS.InvokeVoidAsync("storesWindow.close");
+            else await Load(saved.Report,saved.Selected.ToArray());
         }
         catch(StoreCommitUnknownException ex){_error=ex.Message;_unknown=true;}
         catch(Exception){_error="План не сохранён. Проверьте права и актуальность состава.";}
