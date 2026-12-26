@@ -14,7 +14,7 @@
 <PageTitle>@Title</PageTitle>
 <NavigationLock ConfirmExternalNavigation="Dirty" />
 @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
-<ClayEntityForm Loading="_loading" LoadingText="Загрузка склада…" Changed="@(_card is {Id:>0} c?new ClayChangeInfo(c.Editor,null,c.Stamp):null)">
+<ClayEntityForm Options="_formOptions" Loading="_loading" LoadingText="Загрузка склада…" Changed="@(_card is {Id:>0} c?new ClayChangeInfo(c.Editor,null,c.Stamp):null)">
     <Toolbar>
         <ClayToolbar>
         <ClayPresencePanel Target="_presence" />
@@ -44,48 +44,89 @@
             }
             <fieldset disabled="@InputLocked" inert="@InputLocked" class="store-editor-fields">
             <MudForm @ref="_fields" Disabled="InputLocked">
-            <MudGrid @key="_version" Spacing="2">
-                <MudItem xs="12" md="6"><StoreField Label="Тип склада" Scope="@(new(StoreCatalog.Type,[],[],GroupId:_group))" Value="row.Type" Changed="SetType" /></MudItem>
-                <MudItem xs="12" md="6"><MudTextField T="string" Label="@(StoreRules.Bank(row.Type)?"Номер счёта":"Склад")" Disabled="@(row.Unknown || InputLocked)" Value="row.Name" Immediate="true" AutoFocus="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Name=x}))" /></MudItem>
-                <MudItem xs="12" md="6"><StoreField Label="@(StoreRules.Bank(row.Type)?"Банк":"Хранитель")" Scope="@(new(StoreRules.Bank(row.Type)?StoreCatalog.Bank:StoreCatalog.Keeper,[],[]))" Value="row.Keeper" Changed="@(x=>ChangeContext(row with{Keeper=x?.Id}))" /></MudItem>
-                <MudItem xs="12" md="6"><StoreField Label="Распорядитель" Scope="@(new(StoreCatalog.Keeper,[],[]))" Value="row.Manager" Changed="@(x=>ChangeContext(row with{Manager=x?.Id,Department=null}))" /></MudItem>
-                <MudItem xs="12" md="6"><StoreField Label="@(StoreRules.Bank(row.Type) || row.Type is 11 or 12?"Валюта":"Ресурс")" Scope="@(_root is >0?new(StoreCatalog.Resource,[_root.Value],[]):null)" Value="row.Resource" Changed="@(x=>ChangeContext(row with{Resource=x?.Id}))" /></MudItem>
-                @if(StoreRules.Contract(row))
+            <div class="store-card" @key="_version">
+                @if (!_refreshing && _reports.Length>0)
                 {
-                    <MudItem xs="12" md="6"><StoreField Label="Договор" Scope="@AgreementScope(row)" Value="row.Agreement" Changed="AgreementChanged" /></MudItem>
+                    <fieldset class="store-group store-reports">
+                        <legend>Управление отчётами</legend>
+                        <div class="store-row">
+                            <span class="store-label">Присутствует в отчётах:</span>
+                            <div class="store-report-list">
+                                @foreach(var report in _reports)
+                                {
+                                    <div @key="report.Id" class="store-report">
+                                        <ClayCheckbox State="@_selected.Contains(report.Id)" Label="@report.Name" LabelTitle="@report.Name"
+                                            Disabled="@(InputLocked || _conflictingDraft!=null)" StateChanged="@(x=>SelectReport(report,x==true))" />
+                                        @if(row.Id>0 && report.Included)
+                                        {
+                                            <MudLink Href="@($"StoreOrder?id={report.Id}&selected={row.Id}")" Target="_blank">План отчёта</MudLink>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    </fieldset>
                 }
+                <div class="store-row store-period">
+                    <span class="store-label">Действует:</span>
+                    <div class="store-dates">
+                        <ClayDatePicker Value="row.Start" ValueChanged="@(x=>Change(row with{Start=x}))" Options="_fromOptions" />
+                        <ClayDatePicker Value="row.End" ValueChanged="@(x=>Change(row with{End=x}))" Options="_throughOptions" />
+                    </div>
+                </div>
+                @if(row.Start>DateTime.Today || row.End<DateTime.Today)
+                {
+                    <MudText>@(row.Start>DateTime.Today?"Срок действия ещё не начался":"Срок действия истёк")</MudText>
+                }
+                <StoreField Label="Тип склада" Scope="@(new(StoreCatalog.Type,[],[],GroupId:_group))" Value="row.Type" Changed="SetType" />
                 @if(StoreRules.Warehouse(row.Type))
                 {
-                <MudItem xs="12" md="6"><StoreField Label="Место хранения" Scope="@(new(StoreCatalog.Storage,[],[]))" Value="row.Storage" Changed="@(x=>Change(row with{Storage=x?.Id}))" /></MudItem>
-                <MudItem xs="12" md="6"><StoreField Label="Подразделение" Scope="@(row.Manager is >0?new(StoreCatalog.Department,[row.Manager.Value],[]):null)" Value="row.Department" Changed="@(x=>Change(row with{Department=x?.Id}))" /></MudItem>
+                    <StoreField Label="Место хранения" Scope="@(new(StoreCatalog.Storage,[],[]))" Value="row.Storage" Changed="@(x=>Change(row with{Storage=x?.Id}))" />
+                }
+                <div class="store-row">
+                    <label class="store-label" for="store-name">@(StoreRules.Bank(row.Type)?"Номер счёта":"Название"):@if(!row.Unknown && row.Type!=2){<span class="clay-field-required">*</span>}</label>
+                    <MudTextField T="string" InputId="store-name" Disabled="@(row.Unknown || InputLocked)" Value="row.Name" Immediate="true"
+                        AutoFocus="true" Margin="Margin.Dense" Variant="Variant.Outlined" title="@row.Name" ValueChanged="@(x=>Change(row with{Name=x}))" />
+                </div>
+                @if(row.Type==2)
+                {
+                    <div class="store-row">
+                        <label class="store-label" for="store-iban">IBAN:</label>
+                        <MudTextField T="string" InputId="store-iban" Disabled="@(row.Unknown || InputLocked)" Value="row.Iban" Immediate="true"
+                            Margin="Margin.Dense" Variant="Variant.Outlined" title="@row.Iban" ValueChanged="@(x=>Change(row with{Iban=x}))" />
+                    </div>
                 }
                 @if(StoreRules.Bank(row.Type))
                 {
-                    <MudItem xs="12" md="6"><ClayCheckbox Label="Номер неизвестен" Disabled="InputLocked" State="row.Unknown" StateChanged="@(x=>Change(row with{Unknown=x==true}))" /></MudItem>
-                    @if(row.Type==2)
-                    {
-                        <MudItem xs="12" md="6"><MudTextField T="string" Label="IBAN" Disabled="@(row.Unknown || InputLocked)" Value="row.Iban" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Iban=x}))" /></MudItem>
-                    }
-                <MudItem xs="12" md="6"><MudTextField T="string" Label="Филиал" Disabled="InputLocked" Value="row.Branch" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Branch=x}))" /></MudItem>
+                    <div class="store-offset">
+                        <ClayCheckbox Label="Номер счёта неизвестен" Disabled="InputLocked" State="row.Unknown" StateChanged="@(x=>Change(row with{Unknown=x==true}))" />
+                    </div>
                 }
-                @if(row.Start>DateTime.Today || row.End<DateTime.Today)
+                <StoreField Label="@(StoreRules.Bank(row.Type)?"Банк":"Хранитель")" Scope="@(new(StoreRules.Bank(row.Type)?StoreCatalog.Bank:StoreCatalog.Keeper,[],[]))" Value="row.Keeper" Changed="@(x=>ChangeContext(row with{Keeper=x?.Id}))" />
+                <StoreField Label="Распорядитель" Scope="@(new(StoreCatalog.Keeper,[],[]))" Value="row.Manager" Changed="@(x=>ChangeContext(row with{Manager=x?.Id,Department=null}))" />
+                @if(StoreRules.Warehouse(row.Type))
                 {
-                    <MudItem xs="12"><MudText>@(row.Start>DateTime.Today?"Срок действия ещё не начался":"Срок действия истёк")</MudText></MudItem>
+                    <StoreField Label="Подразделение распорядителя" Scope="@(row.Manager is >0?new(StoreCatalog.Department,[row.Manager.Value],[]):null)" Value="row.Department" Changed="@(x=>Change(row with{Department=x?.Id}))" />
                 }
-                <MudItem xs="12" md="6"><ClayDatePicker Value="row.Start" ValueChanged="@(x=>Change(row with{Start=x}))" Options="@(new ClayDatePickerOptions{Label="Действует с"})" /></MudItem>
-                <MudItem xs="12" md="6"><ClayDatePicker Value="row.End" ValueChanged="@(x=>Change(row with{End=x}))" Options="@(new ClayDatePickerOptions{Label="По включительно"})" /></MudItem>
-                <MudItem xs="12"><MudTextField T="string" Label="Примечание" Disabled="InputLocked" Value="row.Note" Immediate="true" Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Note=x}))" /></MudItem>
-                @foreach(var report in _refreshing ? Array.Empty<StoreReport>() : _reports)
+                <StoreField Label="@(StoreRules.Bank(row.Type) || row.Type is 11 or 12?"Валюта":"Ресурс")" Scope="@(_root is >0?new(StoreCatalog.Resource,[_root.Value],[]):null)" Value="row.Resource" Changed="@(x=>ChangeContext(row with{Resource=x?.Id}))" />
+                @if(StoreRules.Contract(row))
                 {
-                    <MudItem xs="12" md="6">
-                        <ClayCheckbox State="@_selected.Contains(report.Id)" Label="@report.Name" Disabled="@(InputLocked || _conflictingDraft!=null)" StateChanged="@(x=>SelectReport(report,x==true))" />
-                        @if(row.Id>0 && report.Included)
-                        {
-                            <MudLink Href="@($"StoreOrder?id={report.Id}&selected={row.Id}")" Target="_blank">План отчёта</MudLink>
-                        }
-                    </MudItem>
+                    <StoreField Label="Договор" Scope="@AgreementScope(row)" Value="row.Agreement" Changed="AgreementChanged" />
                 }
-            </MudGrid>
+                @if(StoreRules.Bank(row.Type))
+                {
+                    <div class="store-row">
+                        <label for="store-branch" class="store-label">Филиал:</label>
+                        <MudTextField T="string" InputId="store-branch" Lines="2" Margin="Margin.Dense" Value="row.Branch" Disabled="InputLocked" Immediate="true"
+                            Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Branch=x}))" />
+                    </div>
+                }
+                <div class="store-row">
+                    <label for="store-note" class="store-label">Примечание:</label>
+                    <MudTextField T="string" InputId="store-note" Lines="2" Margin="Margin.Dense" Value="row.Note" Immediate="true" Variant="Variant.Outlined"
+                        Disabled="InputLocked" ValueChanged="@(x=>Change(row with{Note=x}))" />
+                </div>
+            </div>
             </MudForm>
             </fieldset>
         }
@@ -95,6 +136,9 @@
 @code {
     /// <summary>Маршрут карточки в текущем компоненте.</summary>
     [SupplyParameterFromQuery(Name="id")] public string? Key {get;set;}
+    private readonly ClayEntityFormOptions _formOptions=new(){MaxWidth="660px",Class="store-card-form"};
+    private readonly ClayDatePickerOptions _fromOptions=new(){Label="с",LabelPlacement=ClayLabelPlacement.Left};
+    private readonly ClayDatePickerOptions _throughOptions=new(){Label="по",LabelPlacement=ClayLabelPlacement.Left};
     private MudForm? _fields;
     private StoreCard? _card,_initial;
     private int? _root,_group;

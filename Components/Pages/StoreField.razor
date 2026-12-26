@@ -19,7 +19,7 @@
 }
 else
 {
-    <MudText>@Label — подбор недоступен</MudText>
+    <div class="store-row"><span class="store-label">@Label:</span><MudText>Подбор недоступен</MudText></div>
 }
 @code {
     /// <summary>Наименование поля.</summary>
@@ -30,13 +30,14 @@ else
     [Parameter] public int? Value {get;set;}
     /// <summary>Выбор в актуальной области.</summary>
     [Parameter] public EventCallback<StoreOption?> Changed {get;set;}
-    private readonly ClaySelectOptions _options=new(){Clearable=true,AdvanceFocusOnSelection=false};
+    private readonly ClaySelectOptions _options=new(){Clearable=true,AdvanceFocusOnSelection=false,LabelPlacement=Clayzor.Lib.Web.Controls.Components.Form.ClayLabelPlacement.Left};
     private StoreSelectDataSource? _source;
     private string? _key;
     /// <inheritdoc/>
     protected override void OnParametersSet()
     {
-        _options.Label=Label;
+        _options.Label=Scope?.Catalog is StoreCatalog.Type or StoreCatalog.Bank or StoreCatalog.Keeper
+            or StoreCatalog.Resource or StoreCatalog.Storage ? Label+" *" : Label;
         var key=System.Text.Json.JsonSerializer.Serialize(Scope);
         if(key==_key) return;
         _key=key;
