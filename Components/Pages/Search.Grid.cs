@@ -29,6 +29,15 @@ public partial class Search
         protected override string DeleteSql => throw new NotSupportedException();
     }
 
+    private static void Sanitize(ClayFilterGroupNode node)
+    {
+        for(var i=0;i<node.Nodes.Count;i++)
+        {
+            if(node.Nodes[i] is ClayNamedCondition condition) node.Nodes[i]=condition with { Caption=null };
+            else if(node.Nodes[i] is ClayFilterGroupNode child) Sanitize(child);
+        }
+    }
+
     private static StoreDirectoryRow Row(object item) => ((GridDetail)item).Store;
     private static readonly HashSet<string> Columns = [
         "TypeName","Storage","Branch","Name","Iban","Resource","Keeper","Manager",
@@ -37,7 +46,7 @@ public partial class Search
 
     private static ClayFilterGroupNode ActualFilter(StoreValidity? validity)
     {
-        if (validity?.Day is not {} day) throw new FormatException("Не задана дата действия склада.");
+        if (validity?.Day is not {} day || day.Year<1753) throw new FormatException("Не задана дата действия склада.");
         var inactive = validity.Mode == 1;
         ColumnFilter Bound(string column, ColumnFilterOperator op) => new()
         {
@@ -71,6 +80,29 @@ public partial class Search
         return ReadAsync(_page,_grid.PageSize);
     }
 
+    // Названия из профиля V4 не являются именами столбцов источника ClayGrid.
+    private static string GridOrder(string sort)
+    {
+        if (sort.Length==0) return "Name, Id";
+        var fields=new List<string>();
+        foreach(var part in StorePreferenceSession.Sort(sort).Split(", ",StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair=part.Split(' ');
+            var name=pair[0] switch
+            {
+                "Склад"=>"Name", "IBAN"=>"Iban", "КодСклада"=>"Id", "Филиал"=>"Branch",
+                "Примечание"=>"Note", "От"=>"ValidFrom", "По"=>"ValidThrough",
+                "ТипыСкладов.ТипСклада"=>"TypeName", "МестоХранения"=>"Storage",
+                "Ресурсы.РесурсРус"=>"Resource", "Хранитель"=>"Keeper", "Распорядитель"=>"Manager",
+                "ПодразделениеРаспорядителя"=>"ManagerDepartment",
+                _=>throw new FormatException("Неизвестная колонка сортировки.")
+            };
+            fields.Add(name+(pair[1]=="DESC"?" DESC":" ASC"));
+        }
+        if(!fields.Any(x=>x.StartsWith("Id ",StringComparison.Ordinal))) fields.Add("Id");
+        return string.Join(", ",fields);
+    }
+
     private async Task<(object[] Items,int Total)> LoadGridAsync(Employee actor, StoreFilter filter, int page,
         int size, CancellationToken token)
     {
@@ -85,7 +117,8 @@ public partial class Search
         }
 
         var (source,args,where)=await GridSourceAsync(actor,filter,(ClayFilterGroupNode?)query.CompositeFilter?.Clone(),token);
-        var order=query.BuildOrderBy("Name, Id",Columns);
+        var defaults=GridOrder(filter.Sort).Split(", ").Where(x=>!query.GroupColumns.Contains(x.Split(' ')[0]));
+        var order=query.BuildOrderBy(string.Join(", ",defaults),Columns);
         if (query.SortColumns.Count>0 && !query.SortColumns.Any(x=>x.Column=="Id") && !query.GroupColumns.Contains("Id"))
             order+=", Id";
         if (query.GroupColumns.Count==0)
@@ -103,7 +136,8 @@ public partial class Search
         var data=await Persons.QueryRequiredAsync<object>(aggregate,args,token);
         token.ThrowIfCancellationRequested();
         var keys=data.Select(x=>ClayGroupRowMapper.MapRow((IReadOnlyDictionary<string,object?>)x,groups.Count));
-        var tree=ClayGroupingEngine.BuildTree(ClayGroupingEngine.BuildAggregates(keys));
+        var aggregates=StoreGroups.Aggregates(keys);
+        var tree=ClayGroupingEngine.BuildTree(aggregates);
         ClayGroupingEngine.ComputeParentCounts(tree);
         var total=tree.Sum(node=>ClayGroupingEngine.ComputeEffectiveRows(node,expanded));
         var layout=new List<GridLayoutItem>();
@@ -123,6 +157,8 @@ public partial class Search
             var sql=ClayGroupingEngine.BuildDetailPageSql(source,ClayDataQuery.CombineWhere(where,key),order);
             result.AddRange(await Persons.QueryRequiredAsync<StoreDirectoryRow>(sql+" ORDER BY _drn",detail,token));
         }
+        token.ThrowIfCancellationRequested();
+        _groups=new StoreGroups(this,query,aggregates);
         return (result.ToArray(),total);
     }
 
@@ -142,6 +178,10 @@ public partial class Search
             throw new FormatException("Недоступное условие склада.");
         var allowed=selected.Length==0 ? null : await catalog!.ResolveGridAsync(actor,selected.Select(x=>x.Id).ToArray(),token);
         var where=ClayCompositeSqlBuilder.Build(root,args,Columns,null,x=>allowed![x.Id]);
+        // Dapper разворачивает списки в отдельные параметры. Оставляем запас под страницу и ключи группы.
+        var count=_entry.Excluded.Length+_entry.Types.Length+args.ParameterNames.Sum(name=>
+            args.Get<object?>(name) is System.Collections.ICollection items ? Math.Max(1,items.Count) : 1);
+        if(count>2050) throw new FormatException("Слишком много параметров поиска.");
         return (source,args,where);
     }
 

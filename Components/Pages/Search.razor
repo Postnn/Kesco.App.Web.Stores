@@ -33,9 +33,9 @@
                     <ClayButton Class="store-retry" Icon="@Icons.Material.Filled.Refresh" Text="Повторить загрузку условий" OnClick="LoadChoicesAsync" />
                 }
                 <div class="store-limits">
-                @if (_loaded && !_actual && _editor.Fields.Any(x=>x.Applied && x.Key!="Text"))
+                @if (_loaded && _editor.Fields.Any(x=>x.Applied && x.Key!="Text" && (!_actual || x.Key!="Valid")))
                 {
-                    <div class="store-description">@_editor.Description()</div>
+                    <div class="store-description">@_editor.Description(_actual)</div>
                 }
                 @if (_editor.Sort.Length!=0 && _query.SortColumns.Count==0 && _query.GroupColumns.Count==0)
                 {
@@ -76,10 +76,14 @@
                 <form class="store-grid-form" data-search="@_text" @onsubmit="SearchAsync" @onsubmit:preventDefault
                       @onreset="ClearFilters" @onreset:preventDefault>
                     <ClayGrid TEntity="object" Options="_grid" @key="_gridKey" Items="_gridRows" AddDisabled="_loading" OnAdd="@(()=>CardAsync(null))"
-                              InitialQuery="_query" ConditionType="Склады" Conditions="_conditions"
+                              DataLoader="@(_query.GroupColumns.Count>0 && !_loading ? _groups : null)" InitialQuery="_query" ConditionType="Склады" Conditions="_conditions"
                               OnGroupToggle="@(header=>ToggleGroupAsync(header,generation))" PageNumber="_page"
                               TotalCount="_total" OnQueryChanged="@(query=>PageAsync(query,generation))" Loading="_loading">
                         <RowActions Context="item">
+                            @if (_delivery?.Selection==true && Row(item).Id>0)
+                            {
+                                <MudIconButton Class="store-pick" Icon="@Icons.Material.Filled.Check" Size="Size.Small" aria-label="Выбрать склад" title="Выбрать склад" Disabled="_loading" OnClick="@(()=>ChooseAsync(Row(item)))" />
+                            }
                             @if (_delivery!=null && Row(item).Id>0)
                             {
                                 <MudIconButton Class="store-edit" Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Изменить склад" title="Изменить склад" Disabled="_loading" OnClick="@(()=>CardAsync(Row(item)))" />
@@ -108,10 +112,6 @@
                             <ClayColumn TEntity="object" ColumnId="4">
                                 <CellTemplate>
                                     <div class="store-grid-name">
-                                    @if (_delivery?.Selection==true && Row(context.Item).Id>0)
-                                    {
-                                        <MudIconButton Class="store-pick" Icon="@Icons.Material.Filled.Check" Size="Size.Small" aria-label="Выбрать склад" title="Выбрать склад" Disabled="_loading" OnClick="@(()=>ChooseAsync(Row(context.Item)))" />
-                                    }
                                     <span data-store-id="@Row(context.Item).Id" title="@($"Код {Row(context.Item).Id} — {Row(context.Item).Name}")">@Row(context.Item).Name</span>
                                     </div>
                                 </CellTemplate>
@@ -145,7 +145,7 @@
 
 @code {
     private RenderFragment Party(StoreDirectoryRow row,int? id,string? name,int client) => @<span title="@Caption(name,id)">
-        @if (id is >0 && !string.IsNullOrWhiteSpace(name) && Configuration["URI_person_form"] is {Length:>0})
+        @if (id is >0 && !string.IsNullOrWhiteSpace(name) && name!="#"+id && Configuration["URI_person_form"] is {Length:>0})
         {
             <MudButton Class="store-person" Variant="Variant.Text" Size="Size.Small" Disabled="_loading"
                 OnClick="@(()=>OpenPerson(row,id,client))">@name</MudButton>
@@ -424,6 +424,17 @@
         {
             if (revision != _revision) return;
             InvalidateResult();
+            if (_editor["Query"].Applied || _query.CompositeFilter is { Nodes.Count: >0 } && _conditions.Length>0)
+            {
+                _conditions=[];
+                if (_query.CompositeFilter is {} root)
+                {
+                    Sanitize(root);
+                    _gridKey++;
+                }
+                _catalogIssue="Проверьте доступность дополнительных условий.";
+                _editor["Query"].Selected=_editor["Query"].Selected.Select(item=>item with { Name="#"+item.Id }).ToList();
+            }
             _issue = error.Message;
         }
         finally

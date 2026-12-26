@@ -195,9 +195,9 @@ internal sealed class StoreSearchEditor
             Text("Dprt",f.Department),Text("Descr",f.Description),ids,Sort);
     }
 
-    internal string Description()
+    internal string Description(bool gridDate=false)
     {
-        var fields=Fields.Where(x=>x.Applied).Select(x=>x.Describe()).ToArray();
+        var fields=Fields.Where(x=>x.Applied && (!gridDate || x.Key!="Valid")).Select(x=>x.Describe()).ToArray();
         return fields.Length==0?"Все доступные склады":string.Join(" • ",fields);
     }
 

@@ -34,12 +34,47 @@ public partial class Search
         {
             if(applied || revision!=_dialog || search!=_revision || _disposed || owner!=_delivery || token.IsCancellationRequested ||
                 result.Item is not {} item || row!=null && row.Id!=item.Id) return ClaySelectReturnDecision.Stale;
+            bool Current()=>revision==_dialog && search==_revision && !_disposed && owner==_delivery && !token.IsCancellationRequested;
+            try
+            {
+                var actor=await Session.RequireAsync();
+                if(!Current()) return ClaySelectReturnDecision.Stale;
+                if(owner.Selection)
+                {
+                    if(item.Id<=0 || _entry.Excluded.Contains(item.Id)) return ClaySelectReturnDecision.Rejected;
+                    var filter=_entry.Filter;
+                    if(filter.Store is {} ids && ids.Mode switch
+                    {
+                        1=>!ids.Ids.Contains(item.Id), 2=>ids.Ids.Contains(item.Id), 3=>false, _=>true
+                    }) return ClaySelectReturnDecision.Rejected;
+                    // Введённый текст — подсказка для создания, но прямые ограничения входа сохраняются.
+                    filter=filter with { Store=new StoreList(1,[item.Id]), Text=null, Name=null, Iban=null,
+                        Department=null, Description=null, Valid=_actual?null:filter.Valid };
+                    var permitted=await StoreDirectoryRow.ReadSearchPageAsync(Persons,actor,1,1,_entry.Excluded,
+                        _entry.Kind,_entry.Types,token,filter,_catalog);
+                    if(!Current() || await Session.RequireAsync()!=actor || !Current()) return ClaySelectReturnDecision.Stale;
+                    if(permitted is not [var visible] || visible.Id!=item.Id) return ClaySelectReturnDecision.Rejected;
+                }
+            }
+            catch(UnauthorizedAccessException)
+            {
+                if(Current()) await InvokeAsync(()=>{StopForIdentity();StateHasChanged();});
+                return ClaySelectReturnDecision.Stale;
+            }
+            catch(Exception ex) when(ex is Microsoft.Data.SqlClient.SqlException or FormatException)
+            {
+                return ClaySelectReturnDecision.Rejected;
+            }
             applied=true;
             if(owner.Selection)
             {
                 if(!await owner.SendAsync(item.Id,item.Name??"",false)) return ClaySelectReturnDecision.Indeterminate;
             }
-            else await InvokeAsync(async ()=>{await ReadAsync(1,_grid.PageSize);StateHasChanged();});
+            else
+            {
+                await InvokeAsync(async ()=>{await ReadAsync(1,_grid.PageSize);StateHasChanged();});
+                if(!_loaded || _disposed || owner!=_delivery || revision!=_dialog) return ClaySelectReturnDecision.Indeterminate;
+            }
             return ClaySelectReturnDecision.Accepted;
         });
     }
