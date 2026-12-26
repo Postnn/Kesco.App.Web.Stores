@@ -21,10 +21,10 @@
         <MudText Typo="Typo.h6">@Title @(Dirty?"*":"")</MudText>
         @if(_card!=null)
         {
-            <MudButton Class="store-ok" Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || !Writable && (_card.Id==0 || Dirty))" OnClick="@(()=>SaveAsync(true))">ОК</MudButton>
-            <MudButton Class="store-apply-card" Disabled="@(_saving || !Writable || !Dirty && _card.Id!=0)" OnClick="@(()=>SaveAsync(false))">Применить</MudButton>
+            <MudButton StartIcon="@Icons.Material.Filled.Check" Class="store-ok" Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || !Writable && (_card.Id==0 || Dirty))" OnClick="@(()=>SaveAsync(true))">ОК</MudButton>
+            <MudButton StartIcon="@Icons.Material.Filled.Save" Class="store-apply-card" Disabled="@(_saving || !Writable || !Dirty && _card.Id!=0)" OnClick="@(()=>SaveAsync(false))">Сохранить</MudButton>
             <MudButton Disabled="@(_conflictingDraft!=null || _saving || _unknown || _done || _card.Id==0 || Dirty && !Writable)" OnClick="@(()=>SaveAsync(false,true))">Экспорт в 1С</MudButton>
-            <MudButton Disabled="_saving" OnClick="@(()=>_cancel=true)">Отмена</MudButton>
+            <MudButton StartIcon="@Icons.Material.Filled.Close" Disabled="_saving" OnClick="@(()=>_cancel=true)">Отмена</MudButton>
         }
         </ClayToolbar>
     </Toolbar>
@@ -54,7 +54,7 @@
                             <div class="store-report-list">
                                 @foreach(var report in _reports)
                                 {
-                                    <div @key="report.Id" class="store-report">
+                                    <div @key="report.Id" class="store-report" data-included="@(_selected.Contains(report.Id)?"yes":"no")">
                                         <ClayCheckbox State="@_selected.Contains(report.Id)" Label="@report.Name" LabelTitle="@report.Name"
                                             Disabled="@(InputLocked || _conflictingDraft!=null)" StateChanged="@(x=>SelectReport(report,x==true))" />
                                         @if(row.Id>0 && report.Included)
@@ -98,7 +98,7 @@
                 }
                 @if(StoreRules.Bank(row.Type))
                 {
-                    <div class="store-offset">
+                    <div class="store-unknown">
                         <ClayCheckbox Label="Номер счёта неизвестен" Disabled="InputLocked" State="row.Unknown" StateChanged="@(x=>Change(row with{Unknown=x==true}))" />
                     </div>
                 }
@@ -136,7 +136,7 @@
 @code {
     /// <summary>Маршрут карточки в текущем компоненте.</summary>
     [SupplyParameterFromQuery(Name="id")] public string? Key {get;set;}
-    private readonly ClayEntityFormOptions _formOptions=new(){MaxWidth="660px",Class="store-card-form"};
+    private readonly ClayEntityFormOptions _formOptions=new(){MaxWidth="750px",Class="store-card-form"};
     private readonly ClayDatePickerOptions _fromOptions=new(){Label="с",LabelPlacement=ClayLabelPlacement.Left};
     private readonly ClayDatePickerOptions _throughOptions=new(){Label="по",LabelPlacement=ClayLabelPlacement.Left};
     private MudForm? _fields;

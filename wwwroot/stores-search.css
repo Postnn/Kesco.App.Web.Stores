@@ -61,9 +61,6 @@
 .store-report .clay-checkbox { min-width: 0; flex: 1 1 180px; }
 .store-report a { white-space: nowrap; }
 .store-dates { --clay-field-label-width: auto; gap: .25rem 1rem; }
-.store-offset { margin-inline-start: 150px; }
-.store-card .store-row:has(textarea) { align-items: start; }
-.store-card .store-row:has(textarea) label { padding-top: .4rem; }
 .store-card textarea { resize: vertical; }
 .store-card-form .clay-form-toolbar-bar, .store-print-form .clay-form-toolbar-bar,
 .store-plan-form .clay-form-toolbar-bar { gap: .125rem .375rem; }
@@ -86,24 +83,90 @@
 }
 .store-visibility { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px),1fr)); }
 .store-visibility strong, .store-visibility .store-actions { grid-column: 1 / -1; }
+/* Локальные подписи и команды, размеры контролов задаёт тема. */
+.store-unknown .clay-checkbox {
+    display: grid;
+    grid-template-columns: 140px auto;
+    column-gap: 10px;
+}
+.store-unknown .clay-checkbox-label { grid-area: 1 / 1; color: var(--mud-palette-text-secondary); }
+.store-unknown .clay-checkbox-box { grid-area: 1 / 2; }
+.store-report[data-included="yes"] { font-weight: 600; }
+.store-card .store-row:has(textarea) { align-items: center; }
+.store-plan-mark { justify-content: center; }
+.store-search .store-find {
+    border-radius: var(--mud-default-borderradius);
+    padding-inline: .5rem;
+    gap: .375rem;
+}
+.store-search .store-find::after { content: attr(aria-label); font-weight: 600; }
+.store-search .store-expand { align-self: flex-start; text-align: left; text-transform: none; }
+.store-search .store-commands button { text-transform: none; }
+.store-criteria {
+    grid-template-columns: repeat(auto-fit,minmax(min(100%, 356px),1fr));
+    gap: .5rem 1rem;
+}
+.store-criteria:not(:has(> :nth-child(10))) {
+    grid-template-columns: repeat(auto-fit,minmax(min(100%, max(356px,30%)),1fr));
+}
 .store-field {
     display: grid;
-    grid-template-columns: 152px minmax(142px, 160px) minmax(0, 220px);
-    min-inline-size: 0;
+    grid-template-columns: minmax(120px, 1fr) minmax(0, 192px) 24px;
+    grid-template-rows: auto auto;
     align-items: center;
     column-gap: .375rem;
+    row-gap: 2px;
+    min-inline-size: 0;
+    max-inline-size: 445px;
 }
 .store-field > * { min-inline-size: 0; }
-.store-field .clay-field-label {
+.store-field > .clay-checkbox {
+    grid-area: 1 / 1 / 3 / -1;
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-template-rows: subgrid;
+    column-gap: .375rem;
+}
+.store-field > .clay-checkbox .clay-checkbox-box { grid-area: 1 / 3; justify-self: center; }
+.store-field > .clay-checkbox .clay-checkbox-label { grid-area: 1 / 1 / 3 / 2; }
+.store-mode { grid-area: 1 / 2; }
+.store-value { grid-area: 2 / 2 / 3 / -1; }
+.store-mode, .store-value, .store-fixed { position: relative; }
+.store-text-mode {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .375rem;
+    min-inline-size: 0;
+}
+.store-text-mode .store-mode { width: 158px; }
+.store-text-mode .clay-field-label, .store-field .clay-field-label {
     position: absolute;
     inline-size: 1px;
     block-size: 1px;
     clip-path: inset(50%);
 }
-.store-field .clay-field { gap: 0; }
-.store-field[data-condition="Query"] { grid-column: 1 / -1; grid-template-columns: 152px minmax(0, 1fr); }
-.store-field[data-condition="Query"] .store-value { display: flex; flex-wrap: wrap; gap: .5rem; }
-.store-chips, .store-fixed { grid-column: 2 / -1; overflow-wrap: anywhere; }
+.store-text-mode .clay-field, .store-field .clay-field { gap: 0; }
+.store-field[data-condition="Query"] { grid-column: 1 / -1; max-inline-size: none; grid-template-columns: 172px 24px minmax(0,1fr); }
+.store-field[data-condition="Query"] > .clay-checkbox .clay-checkbox-box { grid-area: 1 / 2; }
+.store-field[data-condition="Query"] .store-value { grid-area: 1 / 3 / 3 / -1; display: flex; flex-wrap: wrap; gap: .5rem; }
+.store-chips { grid-area: 3 / 2 / 4 / -1; overflow-wrap: anywhere; }
+.store-fixed { grid-area: 1 / 2 / 3 / 3; overflow-wrap: anywhere; }
+@media (max-width: 460px) {
+    .store-field, .store-field[data-condition="Query"] {
+        grid-template-columns: minmax(0,1fr) 24px;
+        grid-template-rows: auto auto auto;
+    }
+    .store-field > .clay-checkbox { grid-area: 1 / 1 / 2 / -1; }
+    .store-field > .clay-checkbox .clay-checkbox-label { grid-area: 1 / 1; }
+    .store-field > .clay-checkbox .clay-checkbox-box { grid-area: 1 / 2; }
+    .store-mode, .store-fixed, .store-field[data-condition="Query"] .store-value { grid-area: 2 / 1 / 3 / -1; }
+    .store-value { grid-area: 3 / 1 / 4 / -1; }
+    .store-chips { grid-area: 4 / 1 / 5 / -1; }
+    .store-search .store-commands { gap: 0; }
+    .store-text-mode .store-mode { width: 125px; }
+    .store-search .store-commands button { padding: .125rem .375rem; }
+}
 .store-selection { flex-wrap: nowrap; max-inline-size: 100%; }
 .store-selection span { min-inline-size: 0; overflow-wrap: anywhere; }
 .store-limits:empty { display: none; }
@@ -163,16 +226,11 @@
 @media (max-width: 600px) {
     .store-card .store-row { grid-template-columns: minmax(0,1fr); }
     .store-dates .clay-field { grid-template-columns: auto minmax(0,1fr); align-items: center; }
-    .store-offset { margin-inline-start: 0; }
     .store-insert { flex-wrap: wrap; }
     .store-insert .mud-input-control { flex: 1 1 150px; }
     .store-card .store-row:has(textarea) label { padding-top: 0; }
 }
 @media (max-width: 570px) {
-    .store-field, .store-field[data-condition="Query"] { grid-template-columns: minmax(0,1fr) minmax(0,1fr); row-gap: .25rem; }
-    .store-field > .clay-checkbox { grid-column: 1 / -1; }
-    .store-chips, .store-fixed, .store-field[data-condition="Query"] .store-value { grid-column: 1 / -1; }
-    .store-field[data-condition="Valid"] { grid-template-columns: minmax(0,1fr) auto; padding-inline-end: .625rem; }
     .store-card-form .clay-form-toolbar-bar, .store-print-form .clay-form-toolbar-bar,
     .store-plan-form .clay-form-toolbar-bar { gap: 0; }
     .store-visibility .clay-checkbox-label { white-space: normal; }

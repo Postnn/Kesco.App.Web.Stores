@@ -17,7 +17,7 @@
 @inject DbManager Persons
 @implements IDisposable
 
-<ClaySearchPage Title="Справочник складов">
+<ClaySearchPage Title="Поиск складов">
     <ChildContent>
         <MudPaper Class="clay-search-panel store-search pa-4 flex-grow-1">
             @if (_issue != null)
@@ -33,23 +33,34 @@
                 }
                 <div class="clay-search-controls">
                     <div class="clay-search-entry">
-                        <ClayButton Icon="@Icons.Material.Filled.Search" Text="Найти" OnClick="SearchAsync" Disabled="_loading" />
+                        <ClayButton Class="store-find" Icon="@Icons.Material.Filled.Search" Text="Искать" OnClick="SearchAsync" Disabled="_loading" />
                         <div class="clay-search-input" title="@_options.Placeholder" @onkeydown="KeyAsync">
                             <ClayText @ref="_input" Value="@_text" ValueChanged="ChangeText" Options="_options" />
                         </div>
                     </div>
-                    <div class="store-actions" aria-label="Условия поиска">
+                    @if(_expanded && _visibility==null)
+                    {
+                        var textField=_editor["Text"];
+                        <div class="store-text-mode" data-condition="Text">
+                            <ClayCheckbox State="textField.Applied" Label="Строка поиска" LabelTitle="Строка поиска"
+                                Disabled="textField.Locked" StateChanged="@(x=>Edit(textField,x==true))" />
+                            <div class="store-mode" title="@textField.Modes.FirstOrDefault(x=>x.Code==textField.Mode)?.Label">
+                                <ClayDropDownList TItem="StoreMode" TValue="int" Items="textField.Modes" Options="_modeOptions"
+                                    Value="textField.Mode" ValueChanged="@((int mode)=>SetMode(textField,mode))"
+                                    ValueSelector="@(item=>item.Code)" TextSelector="@(item=>item.Label)" />
+                            </div>
+                        </div>
+                    }
+                    <div class="store-actions store-commands" aria-label="Условия поиска">
+                        <MudButton StartIcon="@Icons.Material.Filled.Close" Class="store-clear" OnClick="ClearFilters">Очистить</MudButton>
                         @if (_delivery!=null)
                         {
-                            <MudButton Class="store-add" OnClick="@(()=>CardAsync(null))">Создать</MudButton>
+                            <MudButton StartIcon="@Icons.Material.Filled.NoteAdd" Class="store-add" OnClick="@(()=>CardAsync(null))">Создать новый склад</MudButton>
                         }
-                        <ClayButton Class="store-expand" Icon="@Icons.Material.Filled.FilterAlt" Text="@(_expanded ? "Свернуть условия" : "Условия поиска")" OnClick="ToggleFilters" />
-                        <MudText Typo="Typo.body2">Условия (@_editor.Fields.Count(x=>x.Applied))</MudText>
-                        <ClayButton Class="store-clear" Icon="@Icons.Material.Filled.ClearAll" Text="Очистить" OnClick="ClearFilters" />
-                        <ClayButton Class="store-setup" Icon="@Icons.Material.Filled.Settings" Text="Настройка полей" OnClick="Configure" />
+                        <MudButton StartIcon="@Icons.Material.Filled.FilterAlt" Class="store-setup" OnClick="Configure">Настройка</MudButton>
                         @if (_loaded)
                         {
-                            <ClayButton Class="store-sort" Icon="@Icons.Material.Filled.Sort" Text="Сортировка" Disabled="_loading" OnClick="@(()=>_sorting=!_sorting)" />
+                            <MudButton StartIcon="@Icons.Material.Filled.Sort" Class="store-sort" Disabled="_loading" OnClick="@(()=>_sorting=!_sorting)">Сортировка</MudButton>
                         }
                     </div>
                 </div>
@@ -74,10 +85,10 @@
                 else if (_expanded)
                 {
                     <section class="store-fields store-criteria" aria-label="Фильтры">
-                        @foreach (var field in _editor.Fields.Where(x=>x.Visible || x.Applied || x.Locked))
+                        @foreach (var field in _editor.Fields.Where(x=>x.Key!="Text" && (x.Visible || x.Applied || x.Locked)))
                         {
                             <div @key="field" data-condition="@field.Key" data-clid="@field.Client" class="store-field">
-                                <ClayCheckbox State="field.Applied" Label="@field.Label" LabelTitle="@field.Label"
+                                <ClayCheckbox State="field.Applied" Label="@FilterLabel(field)" LabelTitle="@FilterLabel(field)"
                                     Disabled="@(field.Locked || (field.Key=="Query" && _catalog?.Configured!=true))"
                                     StateChanged="@(value=>Edit(field,value==true))" />
                                 @if (field.Locked)
@@ -133,7 +144,7 @@
                                                     SelectedItemChanged="@(item=>SelectItem(field,source,item))" />
                                             }
                                         }
-                                        else if (field.Key!="Text" && field.NeedsValue)
+                                        else if (field.NeedsValue)
                                         {
                                             <div @onkeydown="KeyAsync">
                                                 <ClayText Value="@field.Value" ValueChanged="@(value=>ValueInput(field,value))" Options="_valueOptions" />
@@ -158,6 +169,11 @@
                     </section>
                 }
 
+                @if(_visibility==null)
+                {
+                    <MudButton Class="store-expand" Color="Color.Primary" aria-expanded="@(_expanded?"true":"false")"
+                        OnClick="ToggleFilters">@(_expanded?"Показать описание условий поиска":"Изменить условия поиска") (@_editor.Fields.Count(x=>x.Applied))</MudButton>
+                }
                 <div class="store-limits">
                 @if (_entry.Excluded.Length > 0)
                 {
@@ -278,6 +294,13 @@
 </ClaySearchPage>
 
 @code {
+    private static string FilterLabel(StoreCriterion field)=>field.Key switch
+    {
+        "Valid"=>"Действует", "Name"=>"Название/Номер счёта",
+        "Keeper"=>"Хранитель/Банк", "Rsrc"=>"Ресурс/Валюта", "Dprt"=>"Отделение/Филиал",
+        _=>field.Label
+    };
+
     private RenderFragment Party(StoreDirectoryRow row,int? id,string? name,int client) => @<span title="@Caption(name,id)">
         @if (id is >0 && !string.IsNullOrWhiteSpace(name) && Configuration["URI_person_form"] is {Length:>0})
         {

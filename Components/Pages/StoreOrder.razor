@@ -18,13 +18,17 @@
 <ClayEntityForm Options="_formOptions" Loading="_busy">
     <Toolbar>
         <ClayToolbar>
-        <MudText Typo="Typo.h6">Планирование отчёта по складам</MudText>
-        <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(false))">Применить</MudButton>
-        <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(true))">ОК</MudButton>
-        <MudButton Disabled="Locked" OnClick="@(()=>Request(0))">Закрыть</MudButton>
+            <MudButton StartIcon="@Icons.Material.Filled.Check" Disabled="@(!CanSave)" OnClick="@(()=>Save(true))">ОК</MudButton>
+            <MudButton StartIcon="@Icons.Material.Filled.Save" Disabled="@(!CanSave)" OnClick="@(()=>Save(false))">Сохранить</MudButton>
+            @if(_plan is {} opened)
+            {
+                <MudButton StartIcon="@Icons.Material.Filled.Close" Disabled="Locked" OnClick="@(()=>Load(opened.Report,[]))">Отмена</MudButton>
+            }
+            <MudButton StartIcon="@Icons.Material.Filled.ExitToApp" Disabled="Locked" OnClick="@(()=>Request(0))">Закрыть</MudButton>
         </ClayToolbar>
     </Toolbar>
     <ChildContent>
+        <MudText Typo="Typo.h6">Планирование отчёта по складам</MudText>
         @if(_error!=null){<ClayAlert Severity="Severity.Warning" Message="@_error" />}
         @if(_pending is {} target)
         {
@@ -47,22 +51,24 @@
                 <span>Всего: @plan.Rows.Count</span>
                 <span class="store-plan-names" title="@names" tabindex="0">@(names.Length==0?"Нет выбранных складов":"Выбраны "+names)</span>
             </div>
-            <div class="store-plan-actions">
-                <div class="store-actions" role="group" aria-label="Перемещение выделенных складов">
-                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>plan.Insert(0))">В начало</MudButton>
-                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>plan.Step(false))">Выше</MudButton>
-                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>plan.Step(true))">Ниже</MudButton>
-                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>plan.Insert(plan.Rows.Count))">В конец</MudButton>
-                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>_confirm=true)">Исключить</MudButton>
-                    <MudButton Disabled="Locked" OnClick="@(()=>Load(plan.Report,[]))">Сбросить</MudButton>
+            @if(plan.Selected.Count>0)
+            {
+                <div class="store-plan-actions">
+                    <div class="store-actions" role="group" aria-label="Перемещение выделенных складов">
+                        <MudButton Disabled="Locked" OnClick="@(()=>plan.Insert(0))">В начало</MudButton>
+                        <MudButton Disabled="Locked" OnClick="@(()=>plan.Step(false))">Выше</MudButton>
+                        <MudButton Disabled="Locked" OnClick="@(()=>plan.Step(true))">Ниже</MudButton>
+                        <MudButton Disabled="Locked" OnClick="@(()=>plan.Insert(plan.Rows.Count))">В конец</MudButton>
+                        <MudButton Disabled="Locked" OnClick="@(()=>_confirm=true)">Исключить</MudButton>
+                    </div>
+                    <div class="store-insert" data-clay-enter-native role="group" aria-label="Вставка после строки">
+                        <MudTextField T="string" InputId="store-target" Placeholder="№ или название" title="Исходный № или название, числовое в кавычках. 0 — в начало"
+                            aria-label="Исходный номер или название" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true"
+                            Disabled="Locked" @bind-Value="_target" OnKeyDown="@(e=>{if(e.Key=="Enter") Insert();})" />
+                        <MudButton Disabled="Locked" Variant="Variant.Outlined" OnClick="Insert">Вставить после</MudButton>
+                    </div>
                 </div>
-                <div class="store-insert" data-clay-enter-native role="group" aria-label="Вставка после строки">
-                    <MudTextField T="string" InputId="store-target" Placeholder="№ или название" title="Исходный № или название, числовое в кавычках. 0 — в начало"
-                        aria-label="Исходный номер или название" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true"
-                        Disabled="@(Locked || plan.Selected.Count==0)" @bind-Value="_target" OnKeyDown="@(e=>{if(e.Key=="Enter") Insert();})" />
-                    <MudButton Disabled="@(Locked || plan.Selected.Count==0)" Variant="Variant.Outlined" OnClick="Insert">Вставить после</MudButton>
-                </div>
-            </div>
+            }
             @if(_confirm)
             {
                 <MudButton Disabled="@(Locked || plan.Selected.Count==0)" OnClick="@(()=>{plan.Exclude();_confirm=false;})">Подтвердить исключение</MudButton>
@@ -70,36 +76,46 @@
             }
             <ClayGrid @key="plan" TEntity="StorePosition" Options="_options" Items="@plan.Rows.ToArray()" TotalCount="plan.Rows.Count">
                 <ColumnDefs>
-                    <ClayColumnDef ColumnId="1" SqlName="Position" DisplayName="№ / исходный №" />
-                    <ClayColumnDef ColumnId="2" SqlName="Name" DisplayName="Склад" />
-                    <ClayColumnDef ColumnId="3" SqlName="Kind" DisplayName="Тип и ресурс" />
-                    <ClayColumnDef ColumnId="4" SqlName="Keeper" DisplayName="Хранитель / распорядитель" />
-                    <ClayColumnDef ColumnId="5" SqlName="Start" DisplayName="Период" />
+                    <ClayColumnDef ColumnId="1" SqlName="Selected" DisplayName="Выбор" />
+                    <ClayColumnDef ColumnId="2" SqlName="Position" DisplayName="№" />
+                    <ClayColumnDef ColumnId="3" SqlName="Manager" DisplayName="Распорядитель" />
+                    <ClayColumnDef ColumnId="4" SqlName="Resource" DisplayName="Ресурс/Валюта" />
+                    <ClayColumnDef ColumnId="5" SqlName="Kind" DisplayName="Тип склада" />
+                    <ClayColumnDef ColumnId="6" SqlName="Keeper" DisplayName="Хранитель" />
+                    <ClayColumnDef ColumnId="7" SqlName="Name" DisplayName="Название" />
+                    <ClayColumnDef ColumnId="8" SqlName="Start" DisplayName="Начало действия" />
+                    <ClayColumnDef ColumnId="9" SqlName="End" DisplayName="Конец действия" />
                 </ColumnDefs>
                 <Columns>
                     <ClayColumn TEntity="StorePosition" ColumnId="1">
                         <CellTemplate>
                             <ClayCheckbox State="@plan.Selected.Contains(context.Item.Id)" Disabled="Locked"
-                                Label="@($"{plan.Rows.IndexOf(context.Item)+1} / {Array.IndexOf(plan.Original,context.Item)+1}")"
+                                Title="@($"Выбрать склад {context.Item.Name}")" Class="store-plan-mark"
                                 StateChanged="@(x=>Select(plan,context.Item.Id,x==true))" />
                         </CellTemplate>
                     </ClayColumn>
                     <ClayColumn TEntity="StorePosition" ColumnId="2">
                         <CellTemplate>
-                            <span draggable="true" @ondragstart="@(()=>_drag=plan.Selected.Contains(context.Item.Id))"
+                            <span title="@($"Исходный № {Array.IndexOf(plan.Original,context.Item)+1}")">@(plan.Rows.IndexOf(context.Item)+1)</span>
+                        </CellTemplate>
+                    </ClayColumn>
+                    <ClayColumn TEntity="StorePosition" ColumnId="3">
+                        <CellTemplate>@Party(plan,context.Item,false)</CellTemplate>
+                    </ClayColumn>
+                    <ClayColumn TEntity="StorePosition" ColumnId="4" TextSelector="@(x=>x.Resource)" />
+                    <ClayColumn TEntity="StorePosition" ColumnId="5" TextSelector="@(x=>x.Kind)" />
+                    <ClayColumn TEntity="StorePosition" ColumnId="6">
+                        <CellTemplate>@Party(plan,context.Item,true)</CellTemplate>
+                    </ClayColumn>
+                    <ClayColumn TEntity="StorePosition" ColumnId="7">
+                        <CellTemplate>
+                            <span class="store-plan-name" title="@context.Item.Name" draggable="true" @ondragstart="@(()=>_drag=plan.Selected.Contains(context.Item.Id))"
                                 @ondragend="@(()=>_drag=false)" @ondragover:preventDefault
                                 @ondrop="@(()=>{if(_drag && !Locked) plan.Drop(context.Item.Id);_drag=false;})">@context.Item.Name</span>
                         </CellTemplate>
                     </ClayColumn>
-                    <ClayColumn TEntity="StorePosition" ColumnId="3" TextSelector="@(x=>x.Kind+" / "+x.Resource)" />
-                    <ClayColumn TEntity="StorePosition" ColumnId="4">
-                        <CellTemplate>
-                            @Party(plan,context.Item,true)
-                            <span aria-hidden="true"> / </span>
-                            @Party(plan,context.Item,false)
-                        </CellTemplate>
-                    </ClayColumn>
-                    <ClayColumn TEntity="StorePosition" ColumnId="5" TextSelector="@(x=>$"{x.Start:dd.MM.yyyy} — {x.End:dd.MM.yyyy}")" />
+                    <ClayColumn TEntity="StorePosition" ColumnId="8" TextSelector="@(x=>x.Start?.ToString("dd.MM.yyyy"))" />
+                    <ClayColumn TEntity="StorePosition" ColumnId="9" TextSelector="@(x=>x.End?.ToString("dd.MM.yyyy"))" />
                 </Columns>
             </ClayGrid>
         }
