@@ -19,7 +19,7 @@
 
 <ClaySearchPage Title="Справочник складов">
     <ChildContent>
-        <MudPaper Class="clay-search-panel pa-4 flex-grow-1">
+        <MudPaper Class="clay-search-panel store-search pa-4 flex-grow-1">
             @if (_issue != null)
             {
                 <ClayAlert Severity="Severity.Warning" Message="@_issue" />
@@ -38,28 +38,29 @@
                             <ClayText @ref="_input" Value="@_text" ValueChanged="ChangeText" Options="_options" />
                         </div>
                     </div>
-                </div>
-                <div class="store-actions" aria-label="Условия поиска">
-                    @if (_delivery!=null)
-                    {
-                        <MudButton Class="store-add" OnClick="@(()=>CardAsync(null))">Создать</MudButton>
-                    }
-                    <ClayButton Class="store-expand" Icon="@Icons.Material.Filled.FilterAlt" Text="@(_expanded ? "Свернуть условия" : "Условия поиска")" OnClick="ToggleFilters" />
-                    <MudText Typo="Typo.body2">Условия (@_editor.Fields.Count(x=>x.Applied))</MudText>
-                    <ClayButton Class="store-clear" Icon="@Icons.Material.Filled.ClearAll" Text="Очистить" OnClick="ClearFilters" />
-                    <ClayButton Class="store-setup" Icon="@Icons.Material.Filled.Settings" Text="Настройка полей" OnClick="Configure" />
-                    @if (_loaded)
-                    {
-                        <ClayButton Class="store-sort" Icon="@Icons.Material.Filled.Sort" Text="Сортировка" Disabled="_loading" OnClick="@(()=>_sorting=!_sorting)" />
-                    }
+                    <div class="store-actions" aria-label="Условия поиска">
+                        @if (_delivery!=null)
+                        {
+                            <MudButton Class="store-add" OnClick="@(()=>CardAsync(null))">Создать</MudButton>
+                        }
+                        <ClayButton Class="store-expand" Icon="@Icons.Material.Filled.FilterAlt" Text="@(_expanded ? "Свернуть условия" : "Условия поиска")" OnClick="ToggleFilters" />
+                        <MudText Typo="Typo.body2">Условия (@_editor.Fields.Count(x=>x.Applied))</MudText>
+                        <ClayButton Class="store-clear" Icon="@Icons.Material.Filled.ClearAll" Text="Очистить" OnClick="ClearFilters" />
+                        <ClayButton Class="store-setup" Icon="@Icons.Material.Filled.Settings" Text="Настройка полей" OnClick="Configure" />
+                        @if (_loaded)
+                        {
+                            <ClayButton Class="store-sort" Icon="@Icons.Material.Filled.Sort" Text="Сортировка" Disabled="_loading" OnClick="@(()=>_sorting=!_sorting)" />
+                        }
+                    </div>
                 </div>
                 @if (_visibility != null)
                 {
-                    <section class="store-fields" aria-label="Настройка полей">
+                    <section class="store-fields store-visibility" aria-label="Настройка полей">
+                        <strong>Показывать выбранные поля</strong>
                         @foreach (var field in _editor.Fields)
                         {
                             <div data-visibility="@field.Key">
-                                <ClayCheckbox State="@_visibility.Contains(field.Key)" Label="@field.Label"
+                                <ClayCheckbox State="@_visibility.Contains(field.Key)" Label="@field.Label" LabelTitle="@field.Label"
                                     Disabled="@(field.Key=="Text" || field.Locked || field.Applied)"
                                     StateChanged="@(x=>Visibility(field,x==true))" />
                             </div>
@@ -72,78 +73,84 @@
                 }
                 else if (_expanded)
                 {
-                    <section class="store-fields" aria-label="Фильтры">
+                    <section class="store-fields store-criteria" aria-label="Фильтры">
                         @foreach (var field in _editor.Fields.Where(x=>x.Visible || x.Applied || x.Locked))
                         {
                             <div @key="field" data-condition="@field.Key" data-clid="@field.Client" class="store-field">
-                                <ClayCheckbox State="field.Applied" Label="@field.Label"
+                                <ClayCheckbox State="field.Applied" Label="@field.Label" LabelTitle="@field.Label"
                                     Disabled="@(field.Locked || (field.Key=="Query" && _catalog?.Configured!=true))"
                                     StateChanged="@(value=>Edit(field,value==true))" />
                                 @if (field.Locked)
                                 {
-                                    <MudText Typo="Typo.body2">@field.Describe() (задано при открытии)</MudText>
+                                    <div class="store-fixed" title="@field.Describe()">@field.Describe() (задано при открытии)</div>
                                 }
                                 else
                                 {
                                     @if (field.Key!="Query")
                                     {
-                                        <ClayDropDownList TItem="StoreMode" TValue="int" Items="field.Modes" Options="_modeOptions"
-                                            Value="field.Mode" ValueChanged="@((int mode)=>SetMode(field,mode))"
-                                            ValueSelector="@(item=>item.Code)" TextSelector="@(item=>item.Label)" />
-                                    }
-                                    @if (field.Key=="Query")
-                                    {
-                                        @if (_catalog?.Configured!=true)
-                                        {
-                                            <MudText Typo="Typo.body2">Нет проверенного каталога условий.</MudText>
-                                        }
-                                        else if (_catalogLoading)
-                                        {
-                                            <MudProgressLinear Indeterminate="true" aria-label="Загрузка условий" />
-                                        }
-                                        else
-                                        {
-                                            @foreach(var choice in _choices)
-                                            {
-                                                <div data-query="@choice.Id">
-                                                    <ClayCheckbox Label="@choice.Caption" State="@field.Selected.Any(x=>x.Id==choice.Id)"
-                                                        StateChanged="@(value=>QueryChanged(field,choice,value==true))" />
-                                                </div>
-                                            }
-                                        }
-                                    }
-                                    else if (field.Key=="Valid" && field.NeedsValue)
-                                    {
-                                        <ClayDatePicker Value="field.Day" ValueChanged="@(day=>DayChanged(field,day))" Options="_dayOptions" />
-                                    }
-                                    else if (field.Lookup!=null && field.NeedsValue)
-                                    {
-                                        @if(field.Key=="Agrmnt" && Documents==null)
-                                        {
-                                            <MudText Typo="Typo.body2">Подбор договоров недоступен без подключения к документам.</MudText>
-                                        }
-                                        else if(field.Source is {} source)
-                                        {
-                                            <ClaySelect TItem="StoreOption" TValue="int?" @key="source" DataSource="source" Options="field.Options"
-                                                ValueSelector="@(item=>(int?)item.Id)" TextSelector="@(item=>field.Key=="Stores"?item.FullName:item.DisplayName)"
-                                                SelectedItemChanged="@(item=>SelectItem(field,source,item))" />
-                                        }
-                                    }
-                                    else if (field.Key!="Text" && field.NeedsValue)
-                                    {
-                                        <div @onkeydown="KeyAsync">
-                                            <ClayText Value="@field.Value" ValueChanged="@(value=>ValueInput(field,value))" Options="_valueOptions" />
+                                        <div class="store-mode" title="@field.Modes.FirstOrDefault(x=>x.Code==field.Mode)?.Label">
+                                            <ClayDropDownList TItem="StoreMode" TValue="int" Items="field.Modes" Options="_modeOptions"
+                                                Value="field.Mode" ValueChanged="@((int mode)=>SetMode(field,mode))"
+                                                ValueSelector="@(item=>item.Code)" TextSelector="@(item=>item.Label)" />
                                         </div>
                                     }
-                                    @if (field.NeedsValue && field.Selected.Count!=0)
-                                    {
-                                        @foreach (var item in field.Selected)
+                                    <div class="store-value" title="@(field.NeedsValue && field.Lookup==null && field.Key!="Query"?field.Raw:null)">
+                                        @if (field.Key=="Query")
                                         {
-                                            <div class="store-selection" title="@item.Name">
-                                                <span>@item.Name</span>
-                                                <ClayButton Icon="@Icons.Material.Filled.Close" Text="@("Удалить "+item.Name)" OnClick="@(()=>RemoveItem(field,item.Id))" />
+                                            @if (_catalog?.Configured!=true)
+                                            {
+                                                <MudText Typo="Typo.body2">Нет проверенного каталога условий.</MudText>
+                                            }
+                                            else if (_catalogLoading)
+                                            {
+                                                <MudProgressLinear Indeterminate="true" aria-label="Загрузка условий" />
+                                            }
+                                            else
+                                            {
+                                                @foreach(var choice in _choices)
+                                                {
+                                                    <div data-query="@choice.Id">
+                                                        <ClayCheckbox Label="@choice.Caption" State="@field.Selected.Any(x=>x.Id==choice.Id)"
+                                                            StateChanged="@(value=>QueryChanged(field,choice,value==true))" />
+                                                    </div>
+                                                }
+                                            }
+                                        }
+                                        else if (field.Key=="Valid" && field.NeedsValue)
+                                        {
+                                            <ClayDatePicker Value="field.Day" ValueChanged="@(day=>DayChanged(field,day))" Options="_dayOptions" />
+                                        }
+                                        else if (field.Lookup!=null && field.NeedsValue)
+                                        {
+                                            @if(field.Key=="Agrmnt" && Documents==null)
+                                            {
+                                                <MudText Typo="Typo.body2">Подбор договоров недоступен без подключения к документам.</MudText>
+                                            }
+                                            else if(field.Source is {} source)
+                                            {
+                                                <ClaySelect TItem="StoreOption" TValue="int?" @key="source" DataSource="source" Options="field.Options"
+                                                    ValueSelector="@(item=>(int?)item.Id)" TextSelector="@(item=>field.Key=="Stores"?item.FullName:item.DisplayName)"
+                                                    SelectedItemChanged="@(item=>SelectItem(field,source,item))" />
+                                            }
+                                        }
+                                        else if (field.Key!="Text" && field.NeedsValue)
+                                        {
+                                            <div @onkeydown="KeyAsync">
+                                                <ClayText Value="@field.Value" ValueChanged="@(value=>ValueInput(field,value))" Options="_valueOptions" />
                                             </div>
                                         }
+                                    </div>
+                                    @if (field.NeedsValue && field.Selected.Count!=0)
+                                    {
+                                        <div class="store-chips">
+                                            @foreach (var item in field.Selected)
+                                            {
+                                                <div class="store-selection" title="@item.Name">
+                                                    <span>@item.Name</span>
+                                                    <ClayButton Icon="@Icons.Material.Filled.Close" Text="@("Удалить "+item.Name)" OnClick="@(()=>RemoveItem(field,item.Id))" />
+                                                </div>
+                                            }
+                                        </div>
                                     }
                                 }
                             </div>
@@ -151,6 +158,7 @@
                     </section>
                 }
 
+                <div class="store-limits">
                 @if (_entry.Excluded.Length > 0)
                 {
                     @LimitList("Исключены склады с кодами", _entry.Excluded)
@@ -188,6 +196,7 @@
                         <div>@_editor.Sort</div>
                     </details>
                 }
+                </div>
                 @if (_loaded)
                 {
                     var generation=_result;
@@ -226,6 +235,7 @@
                             <ClayColumn TEntity="StoreDirectoryRow" ColumnId="3" TextSelector="@(x=>x.Branch)" />
                             <ClayColumn TEntity="StoreDirectoryRow" ColumnId="4">
                                 <CellTemplate>
+                                    <div class="store-grid-name">
                                     @if (_delivery!=null && context.Item.Id>0)
                                     {
                                         <MudIconButton Class="store-edit" Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Изменить склад" title="Изменить склад" Disabled="_loading" OnClick="@(()=>CardAsync(context.Item))" />
@@ -235,6 +245,7 @@
                                         }
                                     }
                                     <span data-store-id="@context.Item.Id" title="@($"Код {context.Item.Id} — {context.Item.Name}")">@context.Item.Name</span>
+                                    </div>
                                 </CellTemplate>
                             </ClayColumn>
                             <ClayColumn TEntity="StoreDirectoryRow" ColumnId="5" TextSelector="@(x=>x.Iban)" />
