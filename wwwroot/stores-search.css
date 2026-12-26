@@ -1,39 +1,180 @@
-.store-actions, .store-selection {
+/* Только формы Stores. Размеры полей следуют плотности общей темы. */
+.store-actions, .store-selection, .store-chips, .store-limits, .store-report,
+.store-plan-head, .store-plan-actions, .store-dates, .store-account-fields {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
+    min-inline-size: 0;
     gap: .25rem .5rem;
 }
-.store-fields {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
-    gap: .5rem 1rem;
-    max-block-size: 40dvh;
-    overflow: auto;
-    padding: .5rem;
-    border-block: 1px solid var(--mud-palette-divider);
-}
-.store-field {
+.store-group {
+    border: 1px solid var(--mud-palette-divider);
+    border-radius: var(--mud-default-borderradius);
     min-inline-size: 0;
-    display: flex;
-    flex-direction: column;
-    gap: .25rem;
+    margin: 0;
+    padding: .5rem .75rem .75rem;
 }
-.store-selection, .store-description {
-    overflow-wrap: anywhere;
+.store-group legend {
+    color: var(--mud-palette-primary);
+    font-weight: 600;
+    padding-inline: .3rem;
+    max-inline-size: 100%;
 }
-.store-description {
-    max-block-size: 12dvh;
-    overflow: auto;
-    font-size: .875rem;
-    margin-block: .25rem;
+.store-row {
+    display: grid;
+    grid-template-columns: var(--store-label, 140px) minmax(0, 1fr);
+    gap: .25rem var(--clay-field-label-gap, 8px);
+    align-items: center;
 }
-.store-person {
-    text-transform: none;
+.store-row > *, .store-plan-form .mud-input-control, .store-print-layout .mud-input-control {
+    min-inline-size: 0;
+}
+.store-label { color: var(--mud-palette-text-secondary); }
+.store-card-form .store-card .mud-input-control,
+.store-plan-head .mud-input-control, .store-insert .mud-input-control {
+    margin: 0;
+}
+.store-card, .store-print-layout, .store-report-list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: max(5px, var(--clay-form-row-gap, 6px));
+    min-inline-size: 0;
+}
+.store-card {
+    --clay-field-label-width: 140px;
+    --clay-field-label-gap: 10px;
+    max-inline-size: 550px;
+    margin-block-start: .5rem;
 }
 .store-editor-fields {
     border: 0;
     padding: 0;
     margin: 0;
     min-inline-size: 0;
+}
+.store-card .clay-field-label, .store-card .clay-checkbox-label, .store-print-layout .clay-checkbox-label,
+.store-criteria .clay-checkbox-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.store-reports .store-row { --store-label: 127px; align-items: start; }
+.store-report .clay-checkbox { min-width: 0; flex: 1 1 180px; }
+.store-report a { white-space: nowrap; }
+.store-dates { --clay-field-label-width: auto; gap: .25rem 1rem; }
+.store-offset { margin-inline-start: 150px; }
+.store-card .store-row:has(textarea) { align-items: start; }
+.store-card .store-row:has(textarea) label { padding-top: .4rem; }
+.store-card textarea { resize: vertical; }
+.store-card-form .clay-form-toolbar-bar, .store-print-form .clay-form-toolbar-bar,
+.store-plan-form .clay-form-toolbar-bar { gap: .125rem .375rem; }
+.store-print-form .clay-form-toolbar-bar > .mud-typography,
+.store-plan-form .clay-form-toolbar-bar > .mud-typography { overflow-wrap: anywhere; min-width: 0; }
+
+/* Условие переносится целиком. Подписи общих контролов остаются связаны с полями. */
+.store-search .clay-search-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; }
+.store-search .clay-search-entry { min-inline-size: 0; max-inline-size: min(440px, 100%); }
+.store-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 526px), 1fr));
+    align-items: center;
+    gap: .25rem 1rem;
+    max-block-size: 36dvh;
+    flex: 0 0 auto;
+    overflow: auto;
+    padding-block: .375rem;
+    border-block: 1px solid var(--mud-palette-divider);
+}
+.store-visibility { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px),1fr)); }
+.store-visibility strong, .store-visibility .store-actions { grid-column: 1 / -1; }
+.store-field {
+    display: grid;
+    grid-template-columns: 152px minmax(142px, 160px) minmax(0, 220px);
+    min-inline-size: 0;
+    align-items: center;
+    column-gap: .375rem;
+}
+.store-field > * { min-inline-size: 0; }
+.store-field .clay-field-label {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    clip-path: inset(50%);
+}
+.store-field .clay-field { gap: 0; }
+.store-field[data-condition="Query"] { grid-column: 1 / -1; grid-template-columns: 152px minmax(0, 1fr); }
+.store-field[data-condition="Query"] .store-value { display: flex; flex-wrap: wrap; gap: .5rem; }
+.store-chips, .store-fixed { grid-column: 2 / -1; overflow-wrap: anywhere; }
+.store-selection { flex-wrap: nowrap; max-inline-size: 100%; }
+.store-selection span { min-inline-size: 0; overflow-wrap: anywhere; }
+.store-limits:empty { display: none; }
+.store-limits { flex: none; gap: .25rem 1rem; }
+.store-description {
+    flex: none;
+    overflow-wrap: anywhere;
+    max-block-size: 12dvh;
+    overflow: auto;
+}
+.store-grid-name { display: flex; align-items: center; gap: .25rem; }
+.store-grid-name > span { min-width: 0; }
+.store-person { text-transform: none; }
+
+/* План */
+.store-plan-head { gap: .5rem 1rem; }
+.store-plan-head > .mud-select { flex: 0 1 260px; min-inline-size: 0; }
+.store-plan-selection {
+    display: flex;
+    align-items: baseline;
+    gap: 1rem;
+    margin-block: .375rem;
+    min-inline-size: 0;
+}
+.store-plan-selection > :first-child { white-space: nowrap; }
+.store-plan-names { max-block-size: 3em; overflow: auto; overflow-wrap: anywhere; }
+.store-plan-actions { gap: .375rem 1rem; margin-block-end: .375rem; }
+.store-insert {
+    display: flex;
+    gap: .375rem;
+    max-inline-size: 100%;
+    align-items: center;
+}
+.store-insert .mud-input-control { max-inline-size: 210px; }
+.store-insert button { white-space: nowrap; flex: none; }
+
+/* Печать реквизитов */
+.store-print-layout { gap: .625rem; max-inline-size: 800px; }
+.store-print-data { --store-label: 230px; }
+.store-print-data .store-row { min-block-size: 1.8rem; align-items: baseline; padding-block: .1875rem; }
+.store-print-data .store-row > * { overflow-wrap: anywhere; }
+.store-print-data [data-account="1"] { border-block-start: 1px solid var(--mud-palette-divider); margin-top: .4rem; padding-top: .4rem; }
+.store-print-data [data-print="sign1"] { border-block-start: 1px solid var(--mud-palette-divider); margin-top: .4rem; }
+.store-bank, .store-signer { display: grid; gap: .25rem; }
+.store-account-fields > .mud-select { min-inline-size: 0; flex: 1 1 270px; max-inline-size: 340px; }
+.store-account-fields > .mud-select:not(:last-child) { flex: 1 1 120px; max-inline-size: 160px; }
+.store-signer .mud-input-control { max-inline-size: 340px; }
+.store-languages button { margin-inline-end: .375rem; }
+
+@media (max-width: 650px) {
+    .store-fields { max-block-size: 32dvh; }
+    .store-print-data .store-row { grid-template-columns: minmax(0, 1fr); }
+    .store-print-data .store-row > :nth-child(2) { margin-inline-start: 1.5rem; }
+    .store-plan-actions .store-actions { gap: .125rem; }
+    .store-plan-selection { gap: .5rem; }
+}
+@media (max-width: 600px) {
+    .store-card .store-row { grid-template-columns: minmax(0,1fr); }
+    .store-dates .clay-field { grid-template-columns: auto minmax(0,1fr); align-items: center; }
+    .store-offset { margin-inline-start: 0; }
+    .store-insert { flex-wrap: wrap; }
+    .store-insert .mud-input-control { flex: 1 1 150px; }
+    .store-card .store-row:has(textarea) label { padding-top: 0; }
+}
+@media (max-width: 570px) {
+    .store-field, .store-field[data-condition="Query"] { grid-template-columns: minmax(0,1fr) minmax(0,1fr); row-gap: .25rem; }
+    .store-field > .clay-checkbox { grid-column: 1 / -1; }
+    .store-chips, .store-fixed, .store-field[data-condition="Query"] .store-value { grid-column: 1 / -1; }
+    .store-field[data-condition="Valid"] { grid-template-columns: minmax(0,1fr) auto; padding-inline-end: .625rem; }
+    .store-card-form .clay-form-toolbar-bar, .store-print-form .clay-form-toolbar-bar,
+    .store-plan-form .clay-form-toolbar-bar { gap: 0; }
+    .store-visibility .clay-checkbox-label { white-space: normal; }
+    .store-group { padding-inline: .5rem; }
 }
