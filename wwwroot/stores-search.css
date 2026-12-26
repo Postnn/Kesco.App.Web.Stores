@@ -163,8 +163,18 @@
 .store-selection span { min-inline-size: 0; overflow-wrap: anywhere; }
 .store-limits:empty { display: none; }
 .store-limits { flex: none; gap: .25rem 1rem; }
-.store-description {
+.store-search-summary {
+    display: flex;
     flex: none;
+    flex-wrap: wrap;
+    gap: .25rem 1rem;
+    align-items: center;
+}
+.store-search-summary:empty { display: none; }
+.store-search .store-expand { flex: none; max-inline-size: 100%; }
+.store-description {
+    flex: 1 1 18rem;
+    min-inline-size: 0;
     overflow-wrap: anywhere;
     max-block-size: 12dvh;
     overflow: auto;

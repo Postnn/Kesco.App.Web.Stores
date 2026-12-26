@@ -169,11 +169,17 @@
                     </section>
                 }
 
-                @if(_visibility==null)
-                {
-                    <MudButton Class="store-expand" Color="Color.Primary" aria-expanded="@(_expanded?"true":"false")"
-                        OnClick="ToggleFilters">@(_expanded?"Показать описание условий поиска":"Изменить условия поиска") (@_editor.Fields.Count(x=>x.Applied))</MudButton>
-                }
+                <div class="store-search-summary">
+                    @if(_visibility==null)
+                    {
+                        <MudButton Class="store-expand" Color="Color.Primary" aria-expanded="@(_expanded?"true":"false")"
+                            OnClick="ToggleFilters">@(_expanded?"Показать описание условий поиска":"Изменить условия поиска") (@_editor.Fields.Count(x=>x.Applied))</MudButton>
+                    }
+                    @if(_loaded)
+                    {
+                        <div class="store-description" aria-live="polite" title="@_description">@_description</div>
+                    }
+                </div>
                 <div class="store-limits">
                 @if (_entry.Excluded.Length > 0)
                 {
@@ -228,7 +234,6 @@
                             }
                         </div>
                     }
-                    <div class="store-description" aria-live="polite" title="@_description">@_description</div>
                     <ClayGrid TEntity="StoreDirectoryRow" Options="_grid" Items="_rows" PageNumber="_page"
                               TotalCount="_total" OnQueryChanged="@(query=>PageAsync(query,generation))" Loading="_loading">
                         <ColumnDefs>
