@@ -100,7 +100,7 @@
                     </ClayColumn>
                     <ClayColumn TEntity="StorePosition" ColumnId="2">
                         <CellTemplate>
-                            <span title="@($"Исходный № {Array.IndexOf(plan.Original,context.Item)+1}")">@(plan.Rows.IndexOf(context.Item)+1)</span>
+                            <span title="@($"Исходный № {Array.IndexOf(plan.Original,context.Item)+1}")">@(Array.IndexOf(plan.Original,context.Item)+1)</span>
                         </CellTemplate>
                     </ClayColumn>
                     <ClayColumn TEntity="StorePosition" ColumnId="3">
