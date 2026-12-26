@@ -1,11 +1,33 @@
 using System.Globalization;
 using System.ServiceModel;
+using System.ServiceModel.Channels;
 using Clayzor.Lib.DALC;
 using Clayzor.Lib.Entities.Inventory;
 using Clayzor.Lib.Entities.Stores;
 using Microsoft.Data.SqlClient;
 
 namespace Kesco.App.Web.Stores.Services;
+
+/// <summary>Преобразование отказов Stores на выделенном SOAP-хосте без раскрытия технических деталей.</summary>
+public sealed class StoreSoapFaults : SoapCore.Extensibility.IFaultExceptionTransformer
+{
+    /// <inheritdoc/>
+    public Message ProvideFault(Exception exception,MessageVersion messageVersion,Message requestMessage,
+        SoapCore.ConcurrentXmlNamespaceLookup xmlNamespaceLookup)
+    {
+        // Штатный FaultBodyWriter SoapCore 1.2.1.18 всегда пишет Sender для SOAP 1.2.
+        var fault=exception as FaultException;
+        var reason=fault?.Reason.ToString() switch
+        {
+            "Доступ запрещён." or "Неверные параметры поиска." or "Ошибка чтения справочника складов." => fault.Reason.ToString(),
+            _=>"Операция недоступна."
+        };
+        var client=fault?.Code.Name is "Client" or "Sender";
+        var code=messageVersion.Envelope==EnvelopeVersion.Soap12
+            ? (client?"Sender":"Receiver") : (client?"Client":"Server");
+        return Message.CreateMessage(messageVersion,new FaultCode(code),reason,null);
+    }
+}
 
 /// <summary>Контракт V4. Регистрация только в изолированном тестовом хосте.</summary>
 [ServiceContract(Name="srv",Namespace="http://tempuri.org/")]
@@ -35,8 +57,11 @@ public sealed class StoreSoapService(IHttpContextAccessor accessor,[FromKeyedSer
     private async Task<T> Execute<T>(Func<Employee,CancellationToken,Task<T>> action)
     {
         var http=accessor.HttpContext;
+        var soap12=http?.Request.ContentType?.StartsWith("application/soap+xml",StringComparison.OrdinalIgnoreCase)==true;
+        FaultException Fault(string message,bool server=false) => new(new FaultReason(message), new FaultCode(
+            soap12 ? (server ? "Receiver" : "Sender") : (server ? "Server" : "Client")), null);
         if(http?.User.Identity is not {IsAuthenticated:true,Name:{Length:>0} login} || string.IsNullOrWhiteSpace(login))
-            throw new FaultException("Доступ запрещён.");
+            throw Fault("Доступ запрещён.");
         try
         {
             var token=http.RequestAborted;
@@ -44,12 +69,12 @@ public sealed class StoreSoapService(IHttpContextAccessor accessor,[FromKeyedSer
             if(actor is not {Id:>0}) throw new UnauthorizedAccessException();
             return await action(actor,token);
         }
-        catch(UnauthorizedAccessException){throw new FaultException("Доступ запрещён.");}
-        catch(FormatException){throw new FaultException("Неверные параметры поиска.");}
-        catch(SqlException){throw new FaultException("Ошибка чтения справочника складов.");}
+        catch(UnauthorizedAccessException){throw Fault("Доступ запрещён.");}
+        catch(FormatException){throw Fault("Неверные параметры поиска.");}
+        catch(SqlException){throw Fault("Ошибка чтения справочника складов.",true);}
         catch(Exception) when(!http.RequestAborted.IsCancellationRequested)
         {
-            throw new FaultException("Операция недоступна.");
+            throw Fault("Операция недоступна.",true);
         }
     }
 
