@@ -33,7 +33,7 @@
                 }
                 <div class="clay-search-controls">
                     <div class="clay-search-entry">
-                        <ClayButton Class="store-find" Icon="@Icons.Material.Filled.Search" Text="Искать" OnClick="SearchAsync" Disabled="_loading" />
+                        <ClayButton Icon="@Icons.Material.Filled.Search" Text="Поиск" OnClick="SearchAsync" Disabled="_loading" />
                         <div class="clay-search-input" title="@_options.Placeholder" @onkeydown="KeyAsync">
                             <ClayText @ref="_input" Value="@_text" ValueChanged="ChangeText" Options="_options" />
                         </div>
@@ -195,7 +195,7 @@
                     </details>
                 }
                 @foreach (var item in _entry.Conditions.Where(x => x.Applied && !x.Editable &&
-                    x.Key is not ("StoreSrchSort" or "StoreSrchFields") &&
+                    x.Key is not ("StoreSrchSort" or "StoreSrchFields" or "StoreSrchResults" or "StoreSize") &&
                     !_editor.Fields.Any(field=>field.Dirty && x.Key.StartsWith(field.Parameter,StringComparison.Ordinal)) &&
                     x.Key is not ("StoreSrchTextMode" or "StoreHowSearch" or "StoreSrchChecked") &&
                     x.Key is not ("StoreKindType" or "StoreType") && !x.Key.Contains("Except") && x.Value.Text != null))
@@ -280,10 +280,6 @@
                     </ClayGrid>
                 }
 
-                else if (!_loading && _issue == null)
-                {
-                    <MudText>Введите фрагмент названия, IBAN, филиала, примечания или код склада и нажмите Enter. Для всех доступных складов оставьте поле пустым.</MudText>
-                }
             }
             @if (_loading)
             {
@@ -453,7 +449,7 @@
             "StoreSrchIban" => "IBAN", "StoreSrchStores" => "Коды складов",
             "StoreSrchType" => "Типы складов", "StoreSrchSort" => "Сортировка",
             "StoreSrchFields" => "Видимые поля", "StoreSrchChecked" => "Выбранные условия",
-            _ => "Размер страницы"
+            _ => "Условие поиска"
         };
     }
 
