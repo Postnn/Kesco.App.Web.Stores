@@ -53,7 +53,7 @@
             <fieldset disabled="@InputLocked" inert="@InputLocked" class="store-editor-fields">
             <MudForm @ref="_fields" Disabled="InputLocked">
             <ClayEditorFocusScope @key="(_version,_reload)" Label="Поля склада" Ready="@(!_loading && !InputLocked)" AdvanceOnEnter="true">
-            <div class="store-card" @oninput="TrackInput">
+            <div id="@DraftRootId" class="store-card" @oninput="TrackInput">
                 @if (!_refreshing && _reports.Length>0)
                 {
                     <fieldset class="store-group store-reports">
@@ -173,6 +173,8 @@
     private string? _error,_address;
     private bool _loading;
     private long _version,_edit,_inputRevision;
+    private readonly Guid _draftOwner=Guid.NewGuid();
+    private string DraftRootId=>$"store-draft-{_draftOwner:N}-{_version}";
     // Ввод в календарь или список может опередить принятие типизированного значения.
     private void TrackInput()
     {
@@ -284,6 +286,8 @@
         _cleanupPending=_rebindPending=_lateInput=false;
         _address=Nav.Uri;
         var version=++_version;
+        // Очередь фонового сохранения относится только к текущей загрузке карточки.
+        _draftWrite=Task.CompletedTask;
         _validationAttempt=0;
         RefreshNotifications();
         _loading=true;

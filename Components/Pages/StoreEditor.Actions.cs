@@ -37,10 +37,11 @@ public partial class StoreEditor
         if(_card==null || Services.GetService<ClayDraftService>() is not {IsEnabled:true} service) return;
         var version=_version;
         var edit=_edit;
-        var registration=await service.RegisterHandleAsync("Stores.Card",_card.Id==0?"new-"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(_address!))):_card.Id.ToString(),user.ToString(),1);
+        var input=_inputRevision;
+        var registration=await service.RegisterHandleAsync("Stores.Card",_card.Id==0?"new-"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(_address!))):_card.Id.ToString(),user.ToString(),1,"#"+DraftRootId);
         if(version!=_version){await registration.DisposeAsync();return;}
         _draft=registration;
-        if(restore && edit==_edit && registration.Restore is {HasDraft:true,TypedState:{Length:>0} text} &&
+        if(restore && edit==_edit && input==_inputRevision && registration.Restore is {HasDraft:true,TypedState:{Length:>0} text} &&
             JsonSerializer.Deserialize<Snapshot>(text) is {} draft && draft.Card.Id==_card.Id)
         {
             // Черновик без версии (в том числе старой схемы) не даёт разрешения на запись поверх новой базы.
@@ -64,18 +65,29 @@ public partial class StoreEditor
         if(_registerUser is {} user)
         {
             _registerUser=null;
+            var version=_version;
+            var edit=_edit;
             try
             {
                 await RebindDraftAsync(user,true);
-                _draftEdit=_edit;
-                if(_draft!=null) StateHasChanged();
+                if(version!=_version || _draft==null) return;
+                // Ввод во время регистрации ещё не записан. Следующий рендер сохранит его.
+                _draftEdit=edit;
+                StateHasChanged();
             }
-            catch(Exception){_unknown=true;_error="Черновик недоступен. Команды записи заблокированы.";StateHasChanged();}
+            catch(Exception)
+            {
+                if(version!=_version) return;
+                _unknown=true;
+                _error="Черновик недоступен. Команды записи заблокированы.";
+                StateHasChanged();
+            }
             return;
         }
         if(_cleanupPending || _card==null || _draft==null || _draftEdit==_edit || _done || _saving) return;
         _draftEdit=_edit;
         var owner=_draft;
+        var generation=_version;
         // Даже после правок в конфликтующем окне не подменяем старую базу свежей.
         var snapshot=_conflictingDraft is {} conflict ? conflict with{Card=_card} :
             new Snapshot(_card,_selected.ToArray(),_initial,_reports.Select(x=>x.Id).ToArray(),
@@ -83,10 +95,18 @@ public partial class StoreEditor
         var state=Dirty || _conflictingDraft!=null ? JsonSerializer.Serialize(snapshot) : "";
         async Task Persist(Task previous)
         {
-            await previous;
-            if(owner!=_draft) return;
-            // Discard завершает регистрацию. При сбросе оставляем редактор действующим.
-            await owner.SaveTypedAsync(state);
+            try
+            {
+                await previous;
+                if(generation!=_version || owner!=_draft) return;
+                // Discard завершает регистрацию. При сбросе оставляем редактор действующим.
+                await owner.SaveTypedAsync(state);
+            }
+            catch(Exception ex) when((generation!=_version || owner!=_draft) &&
+                ex is JSException or OperationCanceledException or InvalidOperationException)
+            {
+                // Регистрация освобождена при переходе. Не переносим её отказ на следующую карточку.
+            }
         }
         _draftWrite=Persist(_draftWrite);
         await _draftWrite;
