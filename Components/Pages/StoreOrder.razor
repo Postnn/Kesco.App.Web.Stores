@@ -66,9 +66,11 @@
                     </div>
                     }
                     <div class="store-insert" data-clay-enter-native role="group" aria-label="Вставка после строки">
+                        <ClayEditorFocusScope Label="Цель вставки" Ready="@(!Locked)">
                         <MudTextField T="string" @ref="_targetField" InputId="store-target" Placeholder="№ или название" title="Исходный № или название, числовое в кавычках. 0 — в начало"
                             aria-label="Исходный номер или название" Margin="Margin.Dense" Variant="Variant.Outlined" Immediate="true"
                             Disabled="Locked" @bind-Value="_target" OnKeyDown="@(e=>{if(e.Key=="Enter") Insert();})" />
+                        </ClayEditorFocusScope>
                         <MudButton Disabled="@(Locked || plan.Selected.Count==0)" Variant="Variant.Outlined" OnClick="Insert">Вставить после</MudButton>
                     </div>
                 </div>

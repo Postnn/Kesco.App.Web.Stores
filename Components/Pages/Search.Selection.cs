@@ -1,3 +1,4 @@
+using Microsoft.JSInterop;
 using Clayzor.Lib.Entities.Stores;
 using Clayzor.Lib.Web.Controls.Components.Select;
 using Clayzor.Lib.Web.Controls.Services;
@@ -30,6 +31,9 @@ public partial class Search
         var url=StoreDelivery.CardUrl(Navigation.BaseUri,_entry.ClientId,row?.Id??0,_editor,_entry.Kind);
         var picker=Services.GetRequiredService<ClaySelectAdvancedSearchService>();
         var applied=false;
+        var returnRevision=search;
+        await Js.InvokeVoidAsync("storesWindow.rememberTrigger",revision,row?.Id);
+        if(revision!=_dialog || search!=_revision || _disposed || owner!=_delivery) return;
         await picker.OpenItemAsync<StoreOption,int?>(url,(id,label)=>new(){Id=id,Name=label},async (result,token)=>
         {
             if(applied || revision!=_dialog || search!=_revision || _disposed || owner!=_delivery || token.IsCancellationRequested ||
@@ -72,10 +76,21 @@ public partial class Search
             }
             else
             {
-                await InvokeAsync(async ()=>{await ReadAsync(1,_grid.PageSize);StateHasChanged();});
+                await InvokeAsync(async ()=>
+                {
+                    var refresh=ReadAsync(1,_grid.PageSize);
+                    returnRevision=_revision;
+                    await refresh;
+                    StateHasChanged();
+                });
                 if(!_loaded || _disposed || owner!=_delivery || revision!=_dialog) return ClaySelectReturnDecision.Indeterminate;
             }
             return ClaySelectReturnDecision.Accepted;
         });
+        if(!_disposed && owner==_delivery && revision==_dialog && returnRevision==_revision)
+        {
+            try { await Js.InvokeVoidAsync("storesWindow.restoreTrigger",revision); }
+            catch(Microsoft.JSInterop.JSDisconnectedException) { }
+        }
     }
 }

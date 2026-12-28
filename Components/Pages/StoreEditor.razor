@@ -53,7 +53,7 @@
             <fieldset disabled="@InputLocked" inert="@InputLocked" class="store-editor-fields">
             <MudForm @ref="_fields" Disabled="InputLocked">
             <ClayEditorFocusScope @key="(_version,_reload)" Label="Поля склада" Ready="@(!_loading && !InputLocked)" AdvanceOnEnter="true">
-            <div id="@DraftRootId" class="store-card" @oninput="TrackInput">
+            <div @ref="_editorRoot" id="@DraftRootId" class="store-card" @oninput="TrackInput">
                 @if (!_refreshing && _reports.Length>0)
                 {
                     <fieldset class="store-group store-reports">
@@ -76,7 +76,7 @@
                         </div>
                     </fieldset>
                 }
-                <div class="store-row store-period">
+                <div class="store-row store-period" data-draft-scope="store-period">
                     <span class="store-label">Действует:</span>
                     <div class="store-dates">
                         <ClayDatePicker Value="row.Start" ValueChanged="@(x=>Change(row with{Start=x}))" Options="_fromOptions" />
@@ -129,12 +129,12 @@
                 <StoreField @ref="_managerField" Label="Распорядитель" Scope="@(new(StoreCatalog.Keeper,[],[]))" Value="row.Manager" Changed="@(x=>ChangeContext(row with{Manager=x?.Id,Department=null}))" />
                 @if(StoreRules.Warehouse(row.Type))
                 {
-                    <StoreField Label="Подразделение распорядителя" Scope="@(row.Manager is >0?new(StoreCatalog.Department,[row.Manager.Value],[]):null)" Value="row.Department" Changed="@(x=>Change(row with{Department=x?.Id}))" />
+                    <StoreField @ref="_departmentField" Label="Подразделение распорядителя" Scope="@(row.Manager is >0?new(StoreCatalog.Department,[row.Manager.Value],[]):null)" Value="row.Department" Changed="@(x=>Change(row with{Department=x?.Id}))" />
                 }
                 <StoreField @ref="_resourceField" Label="@(StoreRules.Bank(row.Type) || row.Type is 11 or 12?"Валюта":"Ресурс")" Scope="@(_root is >0 ? new(StoreCatalog.Resource,[_root.Value],[]) : row.Type is null or 0 ? new(StoreCatalog.Resource,[],[],NoDependency:true) : null)" Value="row.Resource" Changed="@(x=>ChangeContext(row with{Resource=x?.Id}))" />
                 @if(StoreRules.Contract(row))
                 {
-                    <StoreField Label="Договор" Scope="@AgreementScope(row)" Value="row.Agreement" Changed="AgreementChanged" />
+                    <StoreField @ref="_agreementField" Label="Договор" Scope="@AgreementScope(row)" Value="row.Agreement" Changed="AgreementChanged" />
                 }
                 @if(StoreRules.Bank(row.Type))
                 {

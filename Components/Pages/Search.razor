@@ -86,7 +86,7 @@
                             }
                             @if (_delivery!=null && Row(item).Id>0)
                             {
-                                <MudIconButton Class="store-edit" Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Изменить склад" title="Изменить склад" Disabled="_loading" OnClick="@(()=>CardAsync(Row(item)))" />
+                                <MudIconButton Class="store-edit" data-store-edit-id="@Row(item).Id" Icon="@Icons.Material.Filled.Edit" Size="Size.Small" aria-label="Изменить склад" title="Изменить склад" Disabled="_loading" OnClick="@(()=>CardAsync(Row(item)))" />
                             }
                         </RowActions>
                         <ColumnDefs>

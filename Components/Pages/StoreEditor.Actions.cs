@@ -122,6 +122,16 @@ public partial class StoreEditor
         await Services.GetRequiredService<IJSRuntime>().InvokeVoidAsync("storesWindow.close");
     }
 
+    private ElementReference _editorRoot;
+    private StoreField? _departmentField,_agreementField;
+    private bool PendingChoice => new[]{_typeField,_storageField,_keeperField,_managerField,
+        _resourceField,_departmentField,_agreementField}.Any(control=>control?.Pending==true);
+
+    // MudForm.Errors обновляется после blur. Команда должна учитывать и ещё не принятый текст.
+    private ValueTask<bool> PendingInputAsync(StoreCard row) =>
+        Services.GetRequiredService<IJSRuntime>().InvokeAsync<bool>("storesWindow.pendingInput", _editorRoot,
+            row.Start?.ToString(_fromOptions.DateFormat)??"",row.End?.ToString(_throughOptions.DateFormat)??"");
+
     private int _validationAttempt;
     private StoreField? _typeField,_storageField,_keeperField,_managerField,_resourceField;
     private ClayTextBox? _nameField;
@@ -158,8 +168,11 @@ public partial class StoreEditor
         {
             await _draftWrite;
             var state=draft==null ? null : await draft.ReadEditorCloseStateAsync();
+            if(version!=_version || _card==null) return null;
+            var pending=await PendingInputAsync(_card);
+            var raw=state?.HasRaw==true && (await draft!.ReadEditorScopeAsync("main")).HasRaw;
             if (version!=_version || edit!=_edit || inputRevision!=_inputRevision || draft!=_draft || _saving || _done) return null;
-            return new(Dirty || _lateInput || state?.HasRaw==true || _conflictingDraft!=null ||
+            return new(Dirty || _lateInput || pending || raw || PendingChoice || _conflictingDraft!=null ||
                 _fields?.Errors.Length>0 || _unknown,version,edit,state?.Revision,_inputRevision);
         }
         catch (Exception)
@@ -182,12 +195,28 @@ public partial class StoreEditor
         _saving=true;
         try
         {
+            var registration=_draft;
+            var state=registration==null ? null : await registration.ReadEditorCloseStateAsync();
+            if(version!=_version || edit!=_edit || inputRevision!=_inputRevision || _done) return;
             var actor=await Session.RequireAsync();
             var fresh=_card.Id>0?await StoreCard.ReadAsync(Persons,actor,_card.Id,default):_initial!;
             var type=fresh.Type is >0?(await StoreLookup.ReadAsync(Persons,null,actor,new(StoreCatalog.Type,[],[]),"",fresh.Type,1,default)).SingleOrDefault():null;
             var reports=await StoreWrite.ReportsAsync(Persons,fresh,default);
             if(version!=_version || edit!=_edit || inputRevision!=_inputRevision || _done) return;
             if (await Session.RequireAsync()!=actor || version!=_version || edit!=_edit || inputRevision!=_inputRevision || _done) return;
+            // После явного сброса предыдущие события ввода не принадлежат новому снимку.
+            // Проверка ревизии в JS не даст удалить правку, введённую во время чтения.
+            if(registration!=null && state?.HasRaw==true)
+            {
+                var revision=state.Revision;
+                foreach(var scope in new[]{"store-period","store-select"})
+                {
+                    if(!await registration.ReplaceNestedEditorScopeAsync(scope,revision,"",false)) return;
+                    revision++;
+                }
+                if(!await registration.ReplaceEditorScopeAsync("main",revision,"")) return;
+            }
+            if(version!=_version || edit!=_edit || inputRevision!=_inputRevision || _done) return;
             _reportVersion++;
             _refreshing=false;
             _root=type?.Root;
@@ -237,6 +266,9 @@ public partial class StoreEditor
         _error=null;
         try
         {
+            if(PendingChoice || await PendingInputAsync(input))
+                throw new FormatException("Завершите ввод даты или выбор значения.");
+            if(!Unchanged()) return false;
             if (MissingFields(input).FirstOrDefault() is { Label:not null } first)
             {
                 _validationAttempt++;

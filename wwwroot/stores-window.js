@@ -1,6 +1,55 @@
 window.storesWindow=(()=>{
     let delivered=false;
+    let pending;
     return {
+        rememberTrigger(revision, id) {
+            pending?.stop();
+            const selector = id ? '[data-store-edit-id="' + id + '"]' : '.clay-grid-service-add';
+            const find = () => document.querySelector('#stores-search ' + selector);
+            const original = find();
+            const address = location.href;
+            const events = new AbortController();
+            const stop = () => {
+                events.abort();
+                if (pending?.revision === revision) pending = null;
+            };
+            // Любое новое действие пользователя на странице имеет приоритет.
+            for (const name of ["pointerdown","keydown","pagehide"])
+                window.addEventListener(name,stop,{capture:true,signal:events.signal});
+            pending = {revision,stop,restore(){
+                const restore = () => requestAnimationFrame(() => {
+                    if (events.signal.aborted || !document.hasFocus() || (!id && original?.isConnected)) return;
+                    const trigger=find();
+                    const active=document.activeElement;
+                    if (location.href===address && !document.querySelector(".mud-dialog") &&
+                        (active===document.body || active===original)) {
+                        const field=trigger && !trigger.disabled && trigger.getClientRects().length
+                            ? trigger : document.querySelector("#stores-search .clay-grid-search input");
+                        field?.focus({preventScroll:true});
+                    }
+                    stop();
+                });
+                window.addEventListener("focus",restore,{signal:events.signal});
+                // ClayButton пересоздаёт узел плюса при завершении его OnClick.
+                if (!id && original?.isConnected) {
+                    const observer=new MutationObserver(()=>{
+                        if (!original.isConnected) { observer.disconnect(); restore(); }
+                    });
+                    observer.observe(document.body,{subtree:true,childList:true});
+                    events.signal.addEventListener("abort",()=>observer.disconnect(),{once:true});
+                }
+                if (id || !original?.isConnected) restore();
+            }};
+        },
+        restoreTrigger(revision) {
+            if(pending?.revision===revision) pending.restore();
+        },
+        pendingInput(root, start, end) {
+            if (!root?.isConnected) return true;
+            const inputs = root.querySelectorAll(".store-dates input:not([type=hidden])");
+            return inputs.length !== 2 || inputs[0].value !== start || inputs[1].value !== end ||
+                Array.from(root.querySelectorAll("[data-clay-synced-text]")).some(e => e.value !== e.dataset.claySyncedText);
+        },
         focusSearch() {
             const field=document.querySelector("#stores-search .clay-grid-search input");
             if (!field) return;
