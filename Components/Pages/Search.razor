@@ -33,6 +33,14 @@
                     <ClayButton Class="store-retry" Icon="@Icons.Material.Filled.Refresh" Text="Повторить загрузку условий" OnClick="LoadChoicesAsync" />
                 }
                 <div class="store-limits">
+                @if (Configuration["URI_residences_search"] is { Length: > 0 } && !_editor["Storage"].Locked)
+                {
+                    <ClayButton Text="Место хранения" Icon="@Icons.Material.Filled.AccountTree" OnClick="OpenStorage" Disabled="@_loading" />
+                    @if (!_loaded && _editor["Storage"].Applied)
+                    {
+                        <span>@_editor["Storage"].Describe()</span>
+                    }
+                }
                 @if (_loaded && _editor.Fields.Any(x=>x.Applied && x.Key!="Text" && (!_actual || x.Key!="Valid")))
                 {
                     <div class="store-description">@_editor.Description(_actual)</div>
@@ -196,6 +204,50 @@
     private bool _localClear;
     private StoreText? EffectiveText => !_editor["Text"].Dirty ? _entry.Filter.Text :
         !_editor["Text"].Applied ? null : new(_editor["Text"].Mode,_text??"");
+    private int _storageWindow;
+    private async Task OpenStorage()
+    {
+        var field = _editor["Storage"];
+        if (!_ready || _loading || field.Locked || Configuration["URI_residences_search"] is not { Length: > 0 } address) return;
+        var version = ++_storageWindow;
+        var revision = _revision;
+        bool Current() => !_disposed && _ready && !_loading && _editor["Storage"] == field &&
+            !field.Locked && version == _storageWindow && revision == _revision;
+        var url = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(address, new Dictionary<string,string?>
+            { ["clid"]="26", ["returnFormat"]="items", ["selectedid"]=field.Raw });
+        try
+        {
+            await Services.GetRequiredService<ClaySelectAdvancedSearchService>().OpenRecoverableAsync(
+                url, true, Guid.NewGuid().ToString("N"), _ => Task.FromResult(Current()), (_,_) => Task.CompletedTask,
+                async (value, token) =>
+                {
+                    if (!Current() || token.IsCancellationRequested) return ClaySelectReturnDecision.Stale;
+                    if (value.ValueKind != System.Text.Json.JsonValueKind.Array) return ClaySelectReturnDecision.Rejected;
+                    List<StoreOption> selected = [];
+                    foreach (var item in value.EnumerateArray())
+                    {
+                        if (item.ValueKind != System.Text.Json.JsonValueKind.Object ||
+                            !item.TryGetProperty("value",out var key) || key.ValueKind != System.Text.Json.JsonValueKind.Number ||
+                            !key.TryGetInt32(out var id) || id <= 0 || selected.Any(x => x.Id == id) ||
+                            !item.TryGetProperty("label",out var label) || label.ValueKind != System.Text.Json.JsonValueKind.String ||
+                            string.IsNullOrWhiteSpace(label.GetString())) return ClaySelectReturnDecision.Rejected;
+                        selected.Add(new() { Id=id, Name=label.GetString() });
+                    }
+                    if (selected.Count == 0) field.Clear();
+                    else
+                    {
+                        field.Selected = selected;
+                        if (!field.NeedsValue) field.Mode = 1;
+                        field.Applied = field.Dirty = true;
+                    }
+                    InvalidateResult();
+                    await InvokeAsync(StateHasChanged);
+                    return ClaySelectReturnDecision.Accepted;
+                });
+        }
+        catch (JSException) { if (Current()) _issue="Не удалось открыть справочник мест хранения."; }
+    }
+
     private int _acceptedSize;
     private object[] _rows = [];
     private string? _text, _issue;

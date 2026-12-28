@@ -98,7 +98,7 @@
                 <StoreField @ref="_typeField" Label="Тип склада" Scope="@(new(StoreCatalog.Type,[],[]))" Value="row.Type" Changed="SetType" />
                 @if(StoreRules.Warehouse(row.Type))
                 {
-                    <StoreField @ref="_storageField" Label="Место хранения" Scope="@(new(StoreCatalog.Storage,[],[]))" Value="row.Storage" Changed="@(x=>Change(row with{Storage=x?.Id}))" />
+                    <StoreField @ref="_storageField" Locked="InputLocked" Label="Место хранения" Scope="@(new(StoreCatalog.Storage,[],[]))" Value="row.Storage" Changed="@(x=>Change(row with{Storage=x?.Id}))" />
                 }
                 @{ var nameRequired = !row.Unknown && (row.Type!=2 || string.IsNullOrWhiteSpace(row.Iban));
                    var ibanRequired = !row.Unknown && row.Type==2 && string.IsNullOrWhiteSpace(row.Name);

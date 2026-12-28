@@ -1,3 +1,4 @@
+@using Clayzor.Lib.Web.Controls.Services
 @using Clayzor.Lib.Entities.Stores
 @using Clayzor.Lib.Web.DBSelect.Stores
 @using Clayzor.Lib.Web.Controls.Components.Select
@@ -14,7 +15,7 @@
     <CascadingValue TValue="bool" Name="ClayWatchLookupRaw" Value="true" IsFixed="true">
     <div class="clay-editor-scope-contents" data-draft-scope="store-select">
     <ClaySelect @ref="_select" TItem="StoreOption" TValue="int?" @key="source" Value="_choice"
-        Options="_options"
+        Options="_options" AdvancedSearch="@(StorageAddress == null ? null : OpenStorage)"
         DataSource="source" ValueSelector="@(x=>(int?)x.Id)" TextSelector="@(x=>x.DisplayName)"
         ValueChanged="@(x=>{if(source==_source) _choice=x;})"
         Cleared="@(()=>Select(source,null))"
@@ -35,6 +36,26 @@ else
     [Parameter] public int? Value {get;set;}
     /// <summary>Выбор в актуальной области.</summary>
     [Parameter] public EventCallback<StoreOption?> Changed {get;set;}
+    /// <summary>Запрет применения позднего выбора во время сохранения.</summary>
+    [Parameter] public bool Locked { get; set; }
+    private string? StorageAddress => Scope?.Catalog == StoreCatalog.Storage
+        ? Services.GetService<IConfiguration>()?["URI_residences_search"] : null;
+    private readonly CancellationTokenSource _life = new();
+
+    private async Task<ClaySelectExternalResult<StoreOption,int?>?> OpenStorage(ClaySelectAdvancedSearchContext context)
+    {
+        if (Locked || StorageAddress is not { Length: > 0 } address || _source == null) return null;
+        var source = _source;
+        var original = Value;
+        var url = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(address,
+            new Dictionary<string,string?> { ["clid"]="26", ["search"]=context.SearchText });
+        await Services.GetRequiredService<ClaySelectAdvancedSearchService>().OpenItemAsync<StoreOption,int?>(url,
+            (id, name) => new() { Id=id, Name=name }, (result, token) =>
+                !Locked && source == _source && Value == original && !token.IsCancellationRequested
+                    ? context.ApplyAsync(result, token) : Task.FromResult(ClaySelectReturnDecision.Stale), _life.Token);
+        return null;
+    }
+
     private static readonly int DefaultLimit=new ClaySelectOptions().MaxItems;
     private readonly ClaySelectOptions _options=new(){SuppressRequiredMessage=true,Clearable=true,AdvanceFocusOnSelection=false,LabelPlacement=Clayzor.Lib.Web.Controls.Components.Form.ClayLabelPlacement.Left};
     private ClaySelect<StoreOption,int?>? _select;
@@ -52,6 +73,7 @@ else
     protected override void OnParametersSet()
     {
         _options.Label=Label;
+        _options.AlwaysShowAdvancedSearch=!string.IsNullOrWhiteSpace(StorageAddress);
         _options.MaxItems=Scope?.Catalog==StoreCatalog.Type ? StoreLookup.AllTypes : DefaultLimit;
         _options.Required=Scope?.Catalog is StoreCatalog.Type or StoreCatalog.Bank or StoreCatalog.Keeper
             or StoreCatalog.Resource or StoreCatalog.Storage;
@@ -69,5 +91,5 @@ else
     private Task Select(StoreSelectDataSource source,StoreOption? option)=>source!=_source || Value==option?.Id?
         Task.CompletedTask:Changed.InvokeAsync(option);
     /// <inheritdoc/>
-    public void Dispose(){_source?.Dispose();_source=null;}
+    public void Dispose(){_life.Cancel();_life.Dispose();_source?.Dispose();_source=null;}
 }
