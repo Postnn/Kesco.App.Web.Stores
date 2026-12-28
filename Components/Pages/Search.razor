@@ -223,6 +223,12 @@
                 {
                     if (!Current() || token.IsCancellationRequested) return ClaySelectReturnDecision.Stale;
                     if (value.ValueKind != System.Text.Json.JsonValueKind.Array) return ClaySelectReturnDecision.Rejected;
+                    if (value.GetArrayLength() > 500)
+                    {
+                        _issue = "Выберите не более 500 мест хранения. Прежнее условие сохранено.";
+                        await InvokeAsync(StateHasChanged);
+                        return ClaySelectReturnDecision.Rejected;
+                    }
                     List<StoreOption> selected = [];
                     foreach (var item in value.EnumerateArray())
                     {
