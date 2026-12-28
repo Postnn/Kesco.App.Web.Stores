@@ -101,18 +101,22 @@
                     <StoreField @ref="_storageField" Label="Место хранения" Scope="@(new(StoreCatalog.Storage,[],[]))" Value="row.Storage" Changed="@(x=>Change(row with{Storage=x?.Id}))" />
                 }
                 @{ var nameRequired = !row.Unknown && (row.Type!=2 || string.IsNullOrWhiteSpace(row.Iban));
-                   var ibanRequired = !row.Unknown && row.Type==2 && string.IsNullOrWhiteSpace(row.Name); }
+                   var ibanRequired = !row.Unknown && row.Type==2 && string.IsNullOrWhiteSpace(row.Name);
+                   _nameOptions.Disabled=_ibanOptions.Disabled=row.Unknown || InputLocked;
+                   _nameOptions.Class=RequiredClass(nameRequired,row.Name);
+                   _ibanOptions.Class=RequiredClass(ibanRequired,row.Iban);
+                   _branchOptions.Disabled=_noteOptions.Disabled=InputLocked; }
                 <div class="store-row">
                     <label class="store-label" for="store-name">@(StoreRules.Bank(row.Type)?"Номер счёта":"Название"):@if(nameRequired){<span class="clay-field-required">*</span>}</label>
-                    <MudTextField T="string" @ref="_nameField" InputId="store-name" Disabled="@(row.Unknown || InputLocked)" Value="row.Name" Immediate="true"
-                        aria-required="@(nameRequired ? "true" : "false")" Class="@RequiredClass(nameRequired,row.Name)" Margin="Margin.Dense" Variant="Variant.Outlined" title="@row.Name" ValueChanged="@(x=>Change(row with{Name=x}))" />
+                    <ClayTextBox InputId="store-name" Options="_nameOptions" @ref="_nameField" AriaRequired="@(nameRequired ? "true" : "false")" Title="@row.Name"
+                        Value="@row.Name" ValueChanged="@(x=>Change(row with{Name=x}))" />
                 </div>
                 @if(row.Type==2)
                 {
                     <div class="store-row">
                         <label class="store-label" for="store-iban">IBAN:@if(ibanRequired){<span class="clay-field-required">*</span>}</label>
-                        <MudTextField T="string" InputId="store-iban" aria-required="@(ibanRequired ? "true" : "false")" Class="@RequiredClass(ibanRequired,row.Iban)" Disabled="@(row.Unknown || InputLocked)" Value="row.Iban" Immediate="true"
-                            Margin="Margin.Dense" Variant="Variant.Outlined" title="@row.Iban" ValueChanged="@(x=>Change(row with{Iban=x}))" />
+                        <ClayTextBox InputId="store-iban" Options="_ibanOptions" AriaRequired="@(ibanRequired ? "true" : "false")" Title="@row.Iban"
+                        Value="@row.Iban" ValueChanged="@(x=>Change(row with{Iban=x}))" />
                     </div>
                 }
                 @if(StoreRules.Bank(row.Type))
@@ -136,14 +140,14 @@
                 {
                     <div class="store-row">
                         <label for="store-branch" class="store-label">Филиал:</label>
-                        <MudTextField T="string" InputId="store-branch" Lines="2" Margin="Margin.Dense" Value="row.Branch" Disabled="InputLocked" Immediate="true"
-                            Variant="Variant.Outlined" ValueChanged="@(x=>Change(row with{Branch=x}))" />
+                        <ClayTextArea InputId="store-branch" Options="_branchOptions"
+                        Value="@row.Branch" ValueChanged="@(x=>Change(row with{Branch=x}))" />
                     </div>
                 }
                 <div class="store-row">
                     <label for="store-note" class="store-label">Примечание:</label>
-                    <MudTextField T="string" InputId="store-note" Lines="2" Margin="Margin.Dense" Value="row.Note" Immediate="true" Variant="Variant.Outlined"
-                        Disabled="InputLocked" ValueChanged="@(x=>Change(row with{Note=x}))" />
+                    <ClayTextArea InputId="store-note" Options="_noteOptions"
+                        Value="@row.Note" ValueChanged="@(x=>Change(row with{Note=x}))" />
                 </div>
             </div>
             </ClayEditorFocusScope>
@@ -156,6 +160,8 @@
 @code {
     /// <summary>Маршрут карточки в текущем компоненте.</summary>
     [SupplyParameterFromQuery(Name="id")] public string? Key {get;set;}
+    private readonly ClayTextBoxOptions _nameOptions=new(), _ibanOptions=new();
+    private readonly ClayTextAreaOptions _branchOptions=new(){Lines=2}, _noteOptions=new(){Lines=2};
     private string? RequiredClass(bool required,string? value) =>
         required && !InputLocked && string.IsNullOrWhiteSpace(value) ? "clay-required-empty" : null;
 

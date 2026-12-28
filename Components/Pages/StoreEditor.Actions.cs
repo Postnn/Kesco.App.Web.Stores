@@ -124,7 +124,7 @@ public partial class StoreEditor
 
     private int _validationAttempt;
     private StoreField? _typeField,_storageField,_keeperField,_managerField,_resourceField;
-    private MudBlazor.MudTextField<string>? _nameField;
+    private ClayTextBox? _nameField;
 
     private IEnumerable<(string Label,StoreField? Field)> MissingFields(StoreCard row)
     {
