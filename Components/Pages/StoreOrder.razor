@@ -33,7 +33,7 @@
             <MudText>Сохранить изменения текущего отчёта?</MudText>
             @if (_plan?.Dirty==true)
             {
-                <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(false))">Сохранить</MudButton>
+                <MudButton Disabled="@(!CanSave)" OnClick="@(()=>Save(false))">Применить</MudButton>
             }
             <MudButton Disabled="@(_busy || _unknown)" OnClick="@(()=>Load(target,[]))">Отбросить</MudButton>
             <MudButton OnClick="@(()=>_pending=null)" Disabled="_busy">Остаться</MudButton>
