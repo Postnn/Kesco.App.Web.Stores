@@ -6,7 +6,9 @@
       "launchBrowser": false,
       "applicationUrl": "http://localhost:5026",
       "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "ClaySelect__RestrictReturnOrigins": "true",
+        "Stores__ReturnOrigins__SZ": "http://localhost:5030"
       }
     }
   }
